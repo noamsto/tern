@@ -58,6 +58,7 @@ impl Session {
 			complete: self.settings.native_completion,
 			fold_lines: NonZeroU32::new(self.settings.fold_output_lines),
 			no_tray: !self.settings.agents_tray,
+			no_bidi: !self.settings.bidi,
 		};
 		let was = self.looks.surfaces;
 		if env == was {

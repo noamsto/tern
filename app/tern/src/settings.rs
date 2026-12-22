@@ -795,6 +795,10 @@ pub struct Settings {
 	/// Plugin blocks and canvases, which have no cells to fall back to, keep
 	/// theirs.
 	pub native_surfaces:         bool = true,
+	/// Terminals show right-to-left text (such as Hebrew) in reading order
+	/// unless a program turns it off (`CSI 8 l`); off, they show it in the
+	/// order it was printed and tell programs so.
+	pub bidi:                    bool = true,
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.
 	pub command_lenses:          bool = true,

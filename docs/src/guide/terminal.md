@@ -33,6 +33,8 @@ In the same section:
   shell still decides what completes.
 - **Native program surfaces**: programs that speak the Tern Surface
   Protocol, such as omp, draw native views.
+- **Right-to-left text**: text such as Hebrew shows in reading order, row by
+  row. A program that orders it itself turns this off with `CSI 8 l`.
 
 ## Scrollback and find
 

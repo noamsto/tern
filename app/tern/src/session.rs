@@ -645,6 +645,7 @@ impl Session {
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
 		let no_tray = !settings.agents_tray;
+		let no_bidi = !settings.bidi;
 		let fold_lines = NonZeroU32::new(settings.fold_output_lines);
 		let scrollback = settings.scrollback_lines;
 		let native_prompt = settings.native_prompt;
@@ -757,6 +758,7 @@ impl Session {
 					complete: native_completion,
 					fold_lines,
 					no_tray,
+					no_bidi,
 				},
 			},
 			lenses: lenses.clone(),

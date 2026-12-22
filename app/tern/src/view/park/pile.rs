@@ -755,7 +755,7 @@ fn caret(app: &Tern) -> Option<gfx::Rect> {
 		return Some(ui.rect_now(el).raw());
 	}
 	let (row, col) = term.screen().cursor()?;
-	stage.grid(ui, id)?.cell_rect(ui, row, col, 1)
+	stage.grid(ui, id)?.text_rects(ui, row, col, 1).pop()
 }
 
 /// Whether `a` and `b` overlap.

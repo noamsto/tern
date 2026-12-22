@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Right-to-left text**: terminals show Hebrew in reading order, with cursor and selection to match (Settings › Terminal › Programs › Right-to-left text)
+
 ## 1.0.2
 
 ### Breaking Changes

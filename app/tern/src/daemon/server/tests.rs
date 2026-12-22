@@ -3251,6 +3251,7 @@ fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		no_bidi:       false,
 	}));
 	heard(&new);
 	heard(&old);
@@ -3453,6 +3454,7 @@ fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		no_bidi:       false,
 	}));
 	heard(&first);
 	// A program starts a timer, then prints nothing more.
@@ -3543,6 +3545,7 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		no_bidi:       false,
 	}));
 	heard(&first);
 	// A surface holding more than a grid ever does (an omp chat).
@@ -4072,6 +4075,7 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		no_bidi:       false,
 	}));
 	heard(&window);
 	// omp opens its session's surface: it listens.
@@ -4116,6 +4120,7 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		no_bidi:       false,
 	}));
 	assert!(!tray(&daemon));
 	assert!(features_told(&typed).is_empty());
@@ -4135,11 +4140,38 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       true,
+		no_bidi:       false,
 	}));
 	assert!(!tray(&daemon));
 	let told = features_told(&typed);
 	assert_eq!(told.len(), 1, "{told:?}");
 	assert!(!told[0].iter().any(|f| f == "tray"), "{told:?}");
+}
+
+#[test]
+fn turning_right_to_left_text_off_is_told_to_programs_that_ask() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let _window = hello_at(&mut daemon, 1, wire::VERSION);
+	for (no_bidi, status) in [(false, 1), (true, 4), (false, 1)] {
+		daemon.note(Note::Request(1, Request::Surfaces {
+			enabled: true,
+			dark: false,
+			reduce_motion: false,
+			lenses: false,
+			complete: false,
+			hour12: false,
+			fold_lines: None,
+			no_tray: false,
+			no_bidi,
+		}));
+		let pane = daemon.panes.get_mut(&7).expect("the pane");
+		let screen = pane.term.screen_mut();
+		screen.feed(b"\x1b[8$p");
+		let told = String::from_utf8(screen.take_replies()).expect("ASCII");
+		assert_eq!(told, format!("\x1b[8;{status}$y"));
+	}
 }
 
 #[test]
@@ -4163,6 +4195,7 @@ fn a_window_too_old_for_a_feature_takes_it_from_programs_while_attached() {
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		no_bidi:       false,
 	}));
 	heard(&window);
 	written(&mut daemon, 7, b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
@@ -5821,6 +5854,7 @@ fn sleepy_daemon(dir: &Path, command: &str) -> (Wakeup, Daemon, Frames, PathBuf)
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		no_bidi:       false,
 	}));
 	daemon.request(
 		1,
