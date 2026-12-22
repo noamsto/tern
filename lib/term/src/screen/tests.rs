@@ -646,3 +646,23 @@ fn resize_interactive_back_to_original_width_splices_without_changing_lines() {
 	assert_eq!(s.capture(CaptureFormat::Text, all), eager.capture(CaptureFormat::Text, all));
 	assert_eq!(s.capture(CaptureFormat::Text, all), before);
 }
+
+#[test]
+fn bdsm_is_implicit_until_a_program_resets_it_and_decrqm_tells() {
+	let mut s = Screen::new(10, 2);
+	let asks = |s: &mut Screen, input: &str| {
+		s.feed(format!("{input}\x1b[8$p").as_bytes());
+		(String::from_utf8(s.take_replies()).expect("ASCII"), s.bidi())
+	};
+	let reply = |status: u8| format!("\x1b[8;{status}$y");
+	assert_eq!(asks(&mut s, ""), (reply(1), true));
+	assert_eq!(asks(&mut s, "\x1b[8l"), (reply(2), false));
+	assert_eq!(asks(&mut s, "\x1b[?1049h"), (reply(2), false), "one mode for both screens");
+	assert_eq!(asks(&mut s, "\x1b[8h"), (reply(1), true));
+	assert_eq!(asks(&mut s, "\x1b[8l\x1b[!p"), (reply(1), true), "DECSTR");
+	assert_eq!(asks(&mut s, "\x1b[8l\x1bc"), (reply(1), true), "RIS");
+	assert_eq!(asks(&mut s, "\x1b[8l\x1b[?s\x1b[8h\x1b[?r"), (reply(2), false), "XTRESTORE");
+	// Off in the host's settings: never, whatever the program sets.
+	s.set_surface_env(crate::SurfaceEnv { no_bidi: true, ..s.surface_env() });
+	assert_eq!(asks(&mut s, "\x1b[8h"), (reply(4), false));
+}

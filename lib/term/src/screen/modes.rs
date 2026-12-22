@@ -89,6 +89,15 @@ impl Screen {
 		self.modes.reverse_video
 	}
 
+	/// Whether a renderer reorders right-to-left text for display: the
+	/// program left BDSM in implicit mode (`CSI 8 h`, the default) and the
+	/// host allows it ([`crate::SurfaceEnv::no_bidi`]). The cells hold text in
+	/// logical order either way.
+	#[must_use]
+	pub const fn bidi(&self) -> bool {
+		self.modes.bidi && !self.surface_env().no_bidi
+	}
+
 	/// The cursor shape (DECSCUSR).
 	#[must_use]
 	pub const fn cursor_shape(&self) -> CursorShape {
@@ -316,10 +325,12 @@ impl Screen {
 		}
 	}
 
-	/// SM / RM for one ANSI mode: only IRM (4) and LNM (20) are known.
+	/// SM / RM for one ANSI mode: only IRM (4), BDSM (8) and LNM (20) are
+	/// known.
 	pub(super) const fn set_ansi_mode(&mut self, mode: u32, on: bool) {
 		match mode {
 			4 => self.modes.insert = on,
+			8 => self.modes.bidi = on,
 			20 => self.modes.newline = on,
 			_ => {},
 		}

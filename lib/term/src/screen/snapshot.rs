@@ -537,6 +537,7 @@ impl From<&Frame> for pb::HeldFrame {
 			cursor_shape:     shape_code(f.shape),
 			cursor_shape_set: f.shape_set,
 			cursor_blink:     f.blink,
+			bidi_explicit:    !f.bidi,
 		}
 	}
 }
@@ -561,6 +562,7 @@ fn frame_of(h: pb::HeldFrame, rows: usize, cols: usize) -> Result<Frame, Corrupt
 		shape: shape_of(h.cursor_shape)?,
 		shape_set: h.cursor_shape_set,
 		blink: h.cursor_blink,
+		bidi: !h.bidi_explicit,
 	})
 }
 
@@ -869,6 +871,7 @@ impl From<&Modes> for pb::Modes {
 			decsace:           m.decsace,
 			modify_other_keys: u32::from(m.modify_other_keys),
 			win32_input:       m.win32_input,
+			bidi_explicit:     !m.bidi,
 		}
 	}
 }
@@ -886,6 +889,7 @@ impl TryFrom<pb::Modes> for Modes {
 			insert:            m.insert,
 			newline:           m.newline,
 			reverse_video:     m.reverse_video,
+			bidi:              !m.bidi_explicit,
 			auto_repeat:       m.auto_repeat,
 			columns_132:       m.columns_132,
 			cursor_blink:      m.cursor_blink,

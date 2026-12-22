@@ -208,6 +208,7 @@ fn read_modes(r: &mut Reader<'_>) -> Result<Modes, Corrupt> {
 		insert,
 		newline,
 		reverse_video,
+		bidi: true,
 		auto_repeat,
 		columns_132,
 		cursor_blink,

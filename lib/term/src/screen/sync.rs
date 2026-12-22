@@ -44,6 +44,8 @@ pub(super) struct Frame {
 	pub(super) shape_set:   bool,
 	/// [`Screen::cursor_blink`].
 	pub(super) blink:       bool,
+	/// BDSM: the rows show in reading order ([`Screen::bidi`]).
+	pub(super) bidi:        bool,
 }
 
 impl Screen {
@@ -122,6 +124,7 @@ impl Screen {
 			shape:       self.look.cursor_shape,
 			shape_set:   self.look.cursor_shape_set,
 			blink:       self.modes.cursor_blink,
+			bidi:        self.modes.bidi,
 		});
 	}
 
@@ -336,6 +339,15 @@ impl Shown<'_> {
 			None => self.screen.cursor_blink(),
 		}
 	}
+
+	/// [`Screen::bidi`] of what shows.
+	#[must_use]
+	pub const fn bidi(&self) -> bool {
+		match self.frozen {
+			Some(frozen) => frozen.frame.bidi && !self.screen.surface_env().no_bidi,
+			None => self.screen.bidi(),
+		}
+	}
 }
 
 #[cfg(test)]
@@ -364,6 +376,19 @@ mod tests {
 		assert_eq!(text(s.shown(), 0), "two");
 		s.feed(b"\x1bP=2s\x1b\\");
 		assert_eq!(text(s.shown(), 0), "ten");
+	}
+
+	#[test]
+	fn a_held_update_keeps_the_bidi_mode_it_began_in() {
+		for (before, after, held) in [("l", "h", false), ("h", "l", true)] {
+			let mut s = Screen::new(10, 3);
+			s.feed(format!("\x1b[8{before}one\x1b[?2026h\x1b[8{after}").as_bytes());
+			assert_eq!((s.shown().bidi(), s.bidi()), (held, !held));
+			let copy = Screen::restore(&s.save(), crate::Config::default()).expect("restores");
+			assert_eq!((copy.shown().bidi(), copy.bidi()), (held, !held), "in a snapshot");
+			s.feed(b"\x1b[?2026l");
+			assert_eq!(s.shown().bidi(), !held);
+		}
 	}
 
 	#[test]
