@@ -31,9 +31,10 @@ impl Grid {
 		shown_scale(ui, self.drawn.rows_el)
 	}
 
-	/// The range (row, column) under viewport point (`x`, `y`), clamped to
-	/// kept columns and never truncated to `0..screen.rows()`, plus the point's
-	/// pixel offset from the grid's origin.
+	/// The range (row, logical column) under viewport point (`x`, `y`),
+	/// clamped to kept columns and never truncated to `0..screen.rows()`, plus
+	/// the point's pixel offset from the grid's origin, moved with its cell
+	/// where right-to-left text is reordered.
 	pub(super) fn range_at(
 		&self,
 		ui: &Document,
@@ -59,12 +60,20 @@ impl Grid {
 		// In device pixels, as the cell size programs are told ([`Grid::fit`]).
 		let scale = ui.scale;
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped at 0")]
-		let px = ((dx.max(0.0) * scale) as u32, (dy.max(0.0) * scale) as u32);
+		let px = |dx: f32| ((dx.max(0.0) * scale) as u32, (dy.max(0.0) * scale) as u32);
 		let col = clamp(dx, m.w, screen.cols());
+		let in_row = |range| {
+			let logical = self.logical(ui, range, col);
+			if logical == col {
+				return ((range, col), px(dx));
+			}
+			let into = (dx - f32::from(col) * m.w).clamp(0.0, m.w - 0.5);
+			((range, logical), px(f32::from(logical) * m.w + into))
+		};
 		if !self.view.layout.segmented() && !self.view.pixels {
 			let vis = i64::from(clamp(dy, m.h, screen.rows()));
 			let range = vis - i64::try_from(screen.display_offset()).unwrap_or(0);
-			return Some(((range, col), px));
+			return Some(in_row(range));
 		}
 		// Through the layout: a point on a block selects up to its anchor
 		// row's start or end, one in the gap above a row (a prompt bar) from
@@ -75,9 +84,9 @@ impl Grid {
 			_ if into < 0.0 => 0,
 			Some(b) if into < b.h * 0.5 => 0,
 			Some(_) => screen.cols().saturating_sub(1),
-			None => col,
+			None => return Some(in_row(row)),
 		};
-		Some(((row, col), px))
+		Some(((row, col), px(dx)))
 	}
 
 	/// The visible (row, column) under viewport point (`x`, `y`), clamped

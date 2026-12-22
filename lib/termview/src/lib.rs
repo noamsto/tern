@@ -158,6 +158,7 @@
 //! input; hosts scale them with a CSS `transform`.
 
 mod a11y;
+mod bidi;
 mod blocks;
 mod boxdraw;
 mod branch;
@@ -880,12 +881,14 @@ impl Metrics {
 /// What the cursor element shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Caret {
-	/// Visible (row, column), `None` when hidden or scrolled away.
+	/// Visible (row, visual column), `None` when hidden or scrolled away.
 	at:    Option<(u16, u16)>,
 	/// The character under it (drawn inverted inside the block).
 	ch:    String,
 	/// Columns it covers (2 over a wide character).
 	cols:  u16,
+	/// The text there reads right to left ([`bidi::caret`]).
+	rtl:   bool,
 	/// The cursor's shape: the program's, else the host's.
 	shape: CaretShape,
 	/// Its top (px below the cells' origin, as `f32` bits).

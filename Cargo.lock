@@ -9092,6 +9092,7 @@ dependencies = [
  "stencil-ui",
  "tiny-skia",
  "tracing",
+ "unicode-bidi",
  "xutf",
 ]
 

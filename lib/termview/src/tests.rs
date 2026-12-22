@@ -1657,6 +1657,242 @@ fn conpty_multi_row_block_spans_scrollback_and_keeps_tail_visible() {
 			for hidden in (anchor_row + 1)..bottom_row {
 				assert!(!grid.drawn.ranges.contains(&hidden));
 			}
+			// Right-to-left text under the hidden rows is reordered, and the
+			// pointer mapped, as on any row.
+			term.screen_mut().feed("\r\x1b[Kשלום".as_bytes());
+			grid.draw(ui, term);
+			let row = u16::try_from(bottom_row).expect("on the live screen");
+			assert_eq!(grid.logical_col(ui, row, 79), 0);
 		})
 		.expect("mounted");
+}
+
+/// A mounted grid of 20 by 4 cells, 8 by 17 px each.
+struct Cells20 {
+	ui:     Document,
+	handle: GridHandle,
+	inbox:  stencil_term::Inbox,
+}
+
+impl Cells20 {
+	fn new(input: &str) -> Self {
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
+		let mut ui = Document::new();
+		ui.add_compiled(&SHEET);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let inbox = stencil_term::Inbox::new();
+		let term = Terminal::remote(stencil_term::Screen::new(20, 4), Silent, &inbox);
+		let source: TermSource = Rc::new(RefCell::new(term));
+		let handle = GridHandle::mount(&mut ui, body, source);
+		ui.set_style(handle.root(), "width:160px;height:68px");
+		handle.with_grid(&mut ui, |grid, ui| {
+			grid.adopt_cell(ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		});
+		let mut cells = Self { ui, handle, inbox };
+		cells.feed(input);
+		cells
+	}
+
+	/// The program prints `input`; the grid draws.
+	fn feed(&mut self, input: &str) {
+		self.inbox.push(input.as_bytes());
+		self.with(|grid, ui, term| {
+			term.pump();
+			grid.draw(ui, term);
+		});
+		self.ui.update(0.0);
+	}
+
+	fn with<R>(&mut self, f: impl FnOnce(&mut Grid, &mut Document, &mut Terminal) -> R) -> R {
+		self
+			.handle
+			.with(&mut self.ui, |grid, ui, term| f(grid, ui, term.expect("a terminal")))
+			.expect("mounted")
+	}
+
+	/// What row `row` paints from its first to its last run, and which
+	/// columns of it are selected.
+	fn row(&mut self, row: usize) -> (String, Vec<u16>) {
+		self.with(|grid, ui, _| {
+			let cells = ui.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+			let runs = cells.frame.rows[row].runs.as_deref().expect("drawn");
+			let mut text = String::new();
+			for run in runs {
+				let gap = usize::from(run.col) - text.chars().count();
+				text.extend(std::iter::repeat_n(' ', gap));
+				text.push_str(&run.text);
+			}
+			let selected = runs.iter().filter(|r| r.selected);
+			(text, selected.flat_map(|r| r.col..r.col + r.cols).collect())
+		})
+	}
+
+	/// The cursor's (row, column) and its box's left edge.
+	fn cursor(&mut self) -> (Option<(u16, u16)>, Option<f32>) {
+		self.with(|grid, _, _| {
+			let at = grid.cursor.caret.as_ref().and_then(|c| c.at);
+			(at, grid.cursor.travel.target().map(|r| r.x))
+		})
+	}
+
+	/// Drags with the primary button from the middle of cell `from` to that
+	/// of `to` and returns the text a copy takes.
+	fn drag(&mut self, from: (u16, u16), to: (u16, u16)) -> Option<String> {
+		let rows = self.with(|grid, _, _| grid.drawn.rows_el);
+		let root = self.handle.root();
+		let origin = self.ui.rect(rows).raw();
+		let event = |kind, (row, col): (u16, u16)| {
+			let mut ev = Event::new(kind, rows);
+			ev.button = PointerButton::Primary;
+			ev.clicks = 1;
+			ev.x = origin.x + (f32::from(col) + 0.5) * 8.0;
+			ev.y = origin.y + (f32::from(row) + 0.5) * 17.0;
+			ev
+		};
+		pointerdown(&mut self.ui, root, &mut event(EventKind::PointerDown, from));
+		pointermove(&mut self.ui, root, &mut event(EventKind::PointerMove, to));
+		pointerup(&mut self.ui, root, &event(EventKind::PointerUp, to));
+		self.with(|grid, ui, term| {
+			grid.draw(ui, term);
+			term.screen().selection_text()
+		})
+	}
+}
+
+#[test]
+fn the_cursor_shows_where_right_to_left_typing_goes() {
+	let mut cells = Cells20::new("\x1b[6 qשלום");
+	assert_eq!(cells.row(0).0, "                םולש");
+	// After the last letter: the column left of it, the beam at its right
+	// edge, against the letter.
+	assert_eq!(cells.cursor(), (Some((0, 15)), Some(126.0)));
+	cells.feed("\x1b[H");
+	assert_eq!(cells.cursor(), (Some((0, 19)), Some(158.0)), "on the first letter");
+	cells.feed("\r\nabc שלום\x1b[2;2H");
+	assert_eq!(cells.cursor(), (Some((1, 1)), Some(8.0)), "in left-to-right text");
+	cells.feed("\x1b[2;5H");
+	assert_eq!(cells.cursor(), (Some((1, 7)), Some(62.0)), "on the row's first Hebrew letter");
+}
+
+#[test]
+fn assistive_technologies_read_logical_text_and_caret() {
+	let mut cells = Cells20::new("שלום (a)\x1b[1;3H");
+	let (text, selection) = cells.with(|grid, ui, _| {
+		let cells = ui.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let read = cells.accessible_text(ui, grid.drawn.rows_el);
+		(read.text, read.selection)
+	});
+	assert_eq!(text.lines().next(), Some("שלום (a)"));
+	assert_eq!(selection, (4, 4), "before the third letter, two bytes each");
+}
+
+#[test]
+fn the_pointer_finds_the_logical_column_of_the_character_under_it() {
+	let mut cells = Cells20::new("שלום\r\nabc שלום\r\nplain");
+	let mut at = |row, col| cells.with(|grid, ui, _| grid.logical_col(ui, row, col));
+	assert_eq!((at(0, 19), at(0, 16), at(0, 15)), (0, 3, 4));
+	assert_eq!((at(1, 2), at(1, 4), at(1, 7), at(1, 8)), (2, 7, 4, 8));
+	assert_eq!(at(2, 3), 3);
+	assert_eq!(at(9, 3), 3, "a row that is not drawn");
+}
+
+#[test]
+fn a_programs_pixel_mouse_reports_name_the_cell_its_cell_reports_do() {
+	let mut cells = Cells20::new("שלום\r\nplain");
+	let mut at = |row: u16, col: f32| {
+		cells.with(|grid, ui, term| {
+			let origin = ui.rect_now(grid.drawn.rows_el).raw();
+			let y = origin.y + (f32::from(row) + 0.5) * 17.0;
+			grid
+				.cell_at(ui, term, origin.x + col * 8.0, y)
+				.expect("a cell")
+		})
+	};
+	assert_eq!(at(0, 19.5), ((0, 0), (4, 8)));
+	assert_eq!(at(0, 16.25), ((0, 3), (26, 8)));
+	assert_eq!(at(1, 3.5), ((1, 3), (28, 25)));
+	// Past either edge: still in the cell reported.
+	assert_eq!(at(0, -0.5), ((0, 19), (152, 8)));
+	assert_eq!(at(0, 20.5), ((0, 0), (7, 8)));
+}
+
+#[test]
+fn text_rects_are_where_the_screens_cells_show() {
+	let mut cells = Cells20::new("abc שלום def\r\nקובץ a.rs");
+	let mut rects = |row, col, cols| {
+		cells.with(|grid, ui, _| {
+			let left = ui.rect_now(grid.drawn.rows_el).raw().x;
+			let rects = grid.text_rects(ui, row, col, cols);
+			rects
+				.iter()
+				.map(|r| ((r.x - left) / 8.0, r.w / 8.0))
+				.collect::<Vec<_>>()
+		})
+	};
+	assert_eq!(rects(0, 0, 3), [(0.0, 3.0)]);
+	assert_eq!(rects(0, 2, 4), [(2.0, 2.0), (6.0, 2.0)], "split between two directions");
+	assert_eq!(rects(1, 5, 4), [(11.0, 4.0)], "a path in a Hebrew row");
+}
+
+#[test]
+fn a_drag_selects_and_copies_logical_text() {
+	let mut cells = Cells20::new("שלום עולם\r\nabc שלום def");
+	// From the first letter, at the right edge, to the first word's last.
+	assert_eq!(cells.drag((0, 19), (0, 16)).as_deref(), Some("שלום"));
+	assert_eq!(cells.row(0), ("           םלוע םולש".to_owned(), vec![16, 17, 18, 19]));
+	// From Latin into Hebrew: what lies between in reading order, which
+	// shows as two stretches.
+	assert_eq!(cells.drag((1, 0), (1, 6)).as_deref(), Some("abc של"));
+	assert_eq!(cells.row(1), ("abc םולש def".to_owned(), vec![0, 1, 2, 3, 6, 7]));
+}
+
+#[test]
+fn explicit_mode_leaves_a_programs_visual_order_alone() {
+	let mut cells = Cells20::new("\x1b[8lםולש abc\x1b[1;2H");
+	let visual = ("םולש abc".to_owned(), vec![]);
+	assert_eq!(cells.row(0), visual);
+	assert_eq!(cells.cursor().0, Some((0, 1)));
+	assert_eq!(cells.drag((0, 0), (0, 1)).as_deref(), Some("םו"));
+	// The rows' cells are the same: the mode alone draws them again.
+	cells.feed("\x1b[8h");
+	assert_eq!(cells.row(0).0, "            abc שלום");
+	// A synchronized update shows the mode it began in until it ends.
+	cells.feed("\x1b[?2026h\x1b[8l");
+	assert_eq!(cells.row(0).0, "            abc שלום");
+	cells.feed("\x1b[?2026l");
+	assert_eq!(cells.row(0).0, visual.0);
+	cells.feed("\x1b[?2026h\x1b[8h");
+	assert_eq!(cells.row(0).0, visual.0);
+	cells.feed("\x1b[?2026l");
+	assert_eq!(cells.row(0).0, "            abc שלום");
+}
+
+#[test]
+fn the_find_match_covers_its_characters_where_they_show() {
+	let mut cells = Cells20::new("abc שלום def");
+	let rect = |cells: &mut Cells20, hit| {
+		cells.with(|grid, ui, term| {
+			grid.set_hit(ui, term, Some(hit));
+			let left = ui.rect(grid.drawn.rows_el).raw().x;
+			grid.hit_rect(ui).map(|r| (r.x - left, r.w))
+		})
+	};
+	assert_eq!(rect(&mut cells, (0, 4, 2)), Some((48.0, 16.0)), "the first two Hebrew letters");
+	assert_eq!(rect(&mut cells, (0, 0, 5)), Some((0.0, 64.0)), "both its stretches");
+}
+
+#[test]
+fn rows_stay_reordered_while_an_echo_is_guessed() {
+	let mut cells = Cells20::new("שלום\r\n> ");
+	cells.with(|grid, ui, term| {
+		grid.set_echo(Some(predict::Echo { srtt: 120.0 }));
+		grid.draw(ui, term);
+		let key = predict::Stroke::Char('x');
+		grid.typing.predict.key(key, term.screen(), ui.now);
+		grid.draw(ui, term);
+		assert!(grid.typing.predict.pending());
+	});
+	assert_eq!(cells.row(0).0, "                םולש");
 }
