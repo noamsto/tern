@@ -1598,9 +1598,12 @@ mod tests {
 		frame.rows.resize_with(4, Row::default);
 		// Absolute lines 10..14: row r shows abs r + 10, stamp abs + 10.
 		for (r, row) in (10..).zip(&mut frame.rows) {
-			row.set_from(Source { stamp: r + 10, abs: r, bidi: None, held: false }, true, Level::ltr, || {
-				runs(&r.to_string())
-			});
+			row.set_from(
+				Source { stamp: r + 10, abs: r, bidi: None, held: false },
+				true,
+				Level::ltr,
+				|| runs(&r.to_string()),
+			);
 		}
 		// Mismatched stamps at the top move nothing.
 		assert!(!frame.align(11, |_| 999));
@@ -1615,11 +1618,15 @@ mod tests {
 		// The rows shifted up keep their cached runs; only the bottom is read.
 		for (r, row) in (11..).zip(&mut frame.rows) {
 			let kept = r < 14;
-			let read =
-				row.set_from(Source { stamp: r + 10, abs: r, bidi: None, held: false }, true, Level::ltr, || {
+			let read = row.set_from(
+				Source { stamp: r + 10, abs: r, bidi: None, held: false },
+				true,
+				Level::ltr,
+				|| {
 					assert!(!kept, "abs line {r} is read again");
 					runs(&r.to_string())
-				});
+				},
+			);
 			assert_eq!(read, !kept);
 		}
 		// Back where it was: the rows move down again.

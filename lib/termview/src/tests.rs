@@ -2084,11 +2084,9 @@ fn markers_do_not_vote() {
 #[test]
 fn a_prompt_parts_two_outputs() {
 	let output = "\x1b]133;C\x07";
-	let mut cells =
-		Cells20::new(&format!("{output}שלום עולם\r\n{PROMPT}ls\r\n{output}plain words"));
+	let mut cells = Cells20::new(&format!("{output}שלום עולם\r\n{PROMPT}ls\r\n{output}plain words"));
 	assert_eq!(cells.sides(3), "RLL");
-	let mut cells =
-		Cells20::new(&format!("{output}plain words\r\n{PROMPT}ls\r\n{output}שלום עולם"));
+	let mut cells = Cells20::new(&format!("{output}plain words\r\n{PROMPT}ls\r\n{output}שלום עולם"));
 	assert_eq!(cells.sides(3), "LLR");
 }
 
@@ -2099,10 +2097,11 @@ fn a_boxed_row_stays_out_of_the_prose_beside_it() {
 	assert_eq!(cells.row(2).0, "│ name │");
 	// Every row of a box keeps its borders in their columns.
 	let mut boxed = Cells20::new("│ שלום עולם │\r\n│ name      │\r\n│ עוד       │");
-	assert_eq!(
-		[boxed.row(0).0, boxed.row(1).0, boxed.row(2).0],
-		["│ םלוע םולש │", "│ name      │", "│ דוע       │"]
-	);
+	assert_eq!([boxed.row(0).0, boxed.row(1).0, boxed.row(2).0], [
+		"│ םלוע םולש │",
+		"│ name      │",
+		"│ דוע       │"
+	]);
 }
 
 #[test]
@@ -2118,7 +2117,10 @@ fn a_row_without_hebrew_moves_with_its_block_as_typed() {
 		assert_eq!((grid.logical_col(ui, 1, 4), grid.logical_col(ui, 1, 19)), (0, 15));
 		let left = ui.rect_now(grid.drawn.rows_el).raw().x;
 		let rects = grid.text_rects(ui, 1, 8, 5);
-		let spans: Vec<_> = rects.iter().map(|r| ((r.x - left) / 8.0, r.w / 8.0)).collect();
+		let spans: Vec<_> = rects
+			.iter()
+			.map(|r| ((r.x - left) / 8.0, r.w / 8.0))
+			.collect();
 		assert_eq!(spans, [(12.0, 5.0)], "`a.dev`");
 	});
 	assert_eq!(cells.drag((2, 5), (2, 7)).as_deref(), Some("usr"));
@@ -2171,9 +2173,8 @@ fn a_finished_row_changes_side_at_most_once_as_text_streams_in() {
 #[test]
 fn a_block_partly_scrolled_out_keeps_its_side() {
 	// The first two rows settle it; the rest are English.
-	let mut cells = Cells20::new(
-		"שלום עולם טוב\r\nולהתראות\r\nrow three\r\nrow four\r\nrow five\r\nrow six",
-	);
+	let mut cells =
+		Cells20::new("שלום עולם טוב\r\nולהתראות\r\nrow three\r\nrow four\r\nrow five\r\nrow six");
 	assert_eq!(cells.sides(4), "RRRR", "the Hebrew rows are out of view");
 	cells.scroll(2);
 	assert_eq!(cells.sides(4), "RRRR");

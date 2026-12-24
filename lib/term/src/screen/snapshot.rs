@@ -1359,6 +1359,46 @@ mod tests {
 		assert!(copy.scroll.blocks);
 	}
 
+	/// Rows without right-to-left letters are looked up only once a screen
+	/// may hold one, so a restored screen keeps that from its writer, and a
+	/// writer predating the field counts as having one.
+	#[test]
+	fn restoring_keeps_whether_rtl_letters_may_exist() {
+		let mut plain = Screen::new(20, 3);
+		plain.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+		assert!(!round_trip(&plain).scroll.rtl);
+
+		let mut hebrew = Screen::new(20, 3);
+		hebrew.feed("שלום\r\n\r\n\r\n\r\nend".as_bytes());
+		assert!(round_trip(&hebrew).scroll.rtl);
+		let mut copy = Screen::restore(&hebrew.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&plain.save_history())
+			.expect("restores history");
+		assert!(copy.scroll.rtl, "plain history must not clear the screen's");
+		let mut copy = Screen::restore(&plain.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&hebrew.save_history())
+			.expect("restores history");
+		assert!(copy.scroll.rtl);
+
+		let mut old_screen = pb::Screen::from(&plain);
+		old_screen.rtl = None;
+		assert!(
+			Screen::from_message(old_screen, Config::default())
+				.expect("restores")
+				.scroll
+				.rtl
+		);
+		let mut old_history = pb::History::decode(&*plain.save_history()).expect("decodes");
+		old_history.rtl = None;
+		let mut copy = Screen::restore(&plain.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&old_history.encode_to_vec())
+			.expect("restores history");
+		assert!(copy.scroll.rtl);
+	}
+
 	#[test]
 	fn a_cursor_outside_the_grid_or_an_inverted_region_is_corrupt() {
 		let s = busy();

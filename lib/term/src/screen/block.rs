@@ -133,8 +133,11 @@ fn is_number(word: &str) -> bool {
 	letter || !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Whether `text` has a letter or number of a right-to-left script. Bidi
-/// controls don't count: a row in other scripts always shows as printed.
+/// Whether `text` has a letter or number of a right-to-left script.
+///
+/// Bidi controls don't count: they never reorder a row. A row without such
+/// characters keeps its text in typed order, but may still move to the side of
+/// its block.
 #[must_use]
 pub fn has_rtl(text: &str) -> bool {
 	// The UTF-8 lead bytes of those characters: Latin, box drawing and CJK
@@ -238,7 +241,9 @@ impl Shown<'_> {
 		let text = lines
 			.into_iter()
 			.map(|mut line| {
-				line.text.truncate(line.text.trim_end().len().max(line.lead.body));
+				line
+					.text
+					.truncate(line.text.trim_end().len().max(line.lead.body));
 				line.text.split_off(line.lead.body)
 			})
 			.collect();
@@ -389,7 +394,8 @@ mod tests {
 		for unmarked in ["-x", "e.g. x", "1.5 x", "ab) x", "$ x"] {
 			assert_eq!(lead(unmarked), (0, false, false, unmarked), "{unmarked:?}");
 		}
-		for drawn in ["│ x │", "╭──╮", "└── x", "│   └── x", "────", "│      │"] {
+		for drawn in ["│ x │", "╭──╮", "└── x", "│   └── x", "────", "│      │"]
+		{
 			assert!(lead(drawn).2, "{drawn:?}");
 		}
 		for prose in ["a ─ b", "x │ y ├ z", "x ─", "│ x", "│"] {
@@ -414,7 +420,11 @@ mod tests {
 
 	#[test]
 	fn boxed_lines_join_one_another_only() {
-		assert_eq!(blocks("text\n┌────┐\n│ ab │\n└────┘\ntext"), [(0, 1), (1, 4), (4, 5)]);
+		assert_eq!(blocks("text\n┌────┐\n│ ab │\n└────┘\ntext"), [
+			(0, 1),
+			(1, 4),
+			(4, 5)
+		]);
 	}
 
 	#[test]

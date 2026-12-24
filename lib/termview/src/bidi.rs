@@ -206,7 +206,8 @@ impl Order {
 		let mut at = 0;
 		// The text of a row without right-to-left letters stays as typed, one
 		// left-to-right stretch (a path's `/`, a sentence's full stop), while
-		// its indent and signs take the block's side as the other rows' do.
+		// its indent and signs other than letters take the block's side as the
+		// other rows' do.
 		let typed = if own_rtl {
 			0..0
 		} else {
