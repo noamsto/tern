@@ -44,6 +44,7 @@ pub(super) fn screen_v5(bytes: &[u8], config: Config) -> Result<Screen, Corrupt>
 	}
 	let mut s = Screen::with_config(c, rw, config);
 	s.scroll.blocks = true;
+	s.scroll.rtl = true;
 	s.grid = read_lines(&mut r, rows, cols)?;
 	if r.bool()? {
 		s.scroll.main_stash = Some(read_lines(&mut r, rows, cols)?);
@@ -137,6 +138,7 @@ pub(super) fn history_v3(bytes: &[u8]) -> Result<pb::History, Corrupt> {
 		landmarks: Vec::new(),
 		hot_statuses: Vec::new(),
 		blocks: None,
+		rtl: None,
 	})
 }
 

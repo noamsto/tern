@@ -364,6 +364,13 @@ impl Shown<'_> {
 		}
 	}
 
+	/// Whether a row may hold a right-to-left letter: false only when the
+	/// screen and its scrollback hold none.
+	#[must_use]
+	pub const fn holds_rtl(&self) -> bool {
+		self.screen.scroll.rtl
+	}
+
 	/// [`Screen::bidi`] of what shows.
 	#[must_use]
 	pub const fn bidi(&self) -> bool {

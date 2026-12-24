@@ -283,6 +283,8 @@ message Screen {
   // window attaching after a program reported one (omp its session file)
   // still reads it. Left out of public copies.
   repeated UserVar user_vars = 54;
+  // As `History.rtl`.
+  optional bool rtl = 55;
 }
 
 // An OSC 1337 user variable (`SetUserVar`).
@@ -466,6 +468,10 @@ message History {
   // OSC 66 block. Unset from writers that predate it, which the reader takes
   // as set.
   optional bool blocks = 8;
+  // Whether a line of the writer's (screen, stash or scrollback) may hold a
+  // right-to-left letter. Unset from writers that predate it, which the
+  // reader takes as set.
+  optional bool rtl = 9;
 }
 
 // The lines of a cold page that a restore indexes on the side, by index

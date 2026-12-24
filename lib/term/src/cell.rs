@@ -2071,7 +2071,20 @@ impl Line {
 	/// wide character or for a cell of an OSC 66 block that is not its
 	/// top-left one (the block's text is emitted once, by its origin).
 	pub(crate) fn push_text(&self, col: usize, out: &mut String) {
-		let cell = self.cell(col);
+		self.push_cell(self.cell(col), out);
+	}
+
+	/// [`Line::push_text`] of each of the first `end` columns, reading the row
+	/// once: what a whole row costs when every draw may read it.
+	pub(crate) fn push_texts(&self, end: usize, out: &mut String) {
+		out.reserve(end);
+		for &cell in &self.cells()[..end] {
+			self.push_cell(cell, out);
+		}
+	}
+
+	/// [`Line::push_text`] of `cell`, one of this row's.
+	fn push_cell(&self, cell: Cell, out: &mut String) {
 		if cell.block != 0 && !cell.multicell().is_some_and(Multicell::is_origin) {
 			return;
 		}

@@ -3,16 +3,17 @@
 //! order for painting (UAX #9), with the map between the two.
 //!
 //! Each row is ordered on its own, in the direction of its block ([`Block`]:
-//! a logical line). A shell's prompt and input are left to right; elsewhere
-//! most words decide, so a mostly Hebrew line sits at the grid's right edge.
-//! Whole cells move: a character keeps its marks and a wide one both its
-//! columns. Only a row with a right-to-left letter has an [`Order`]; every
-//! other row costs a look at its bytes and stays as printed.
+//! neighbouring lines of one indent or list, [`base_level`] its rule), so the
+//! rows of a mostly Hebrew paragraph all sit at the grid's right edge, those
+//! without a Hebrew letter too. Whole cells move: a character keeps its marks
+//! and a wide one both its columns. On a screen that never held a
+//! right-to-left letter, a row costs a look at its bytes and stays as printed.
 
 use std::{cmp::Ordering, ops::Range};
 
 use stencil_kit::caret::CaretShape;
-use stencil_term::{Block, PLACEHOLDER_CHAR, Run, Shown};
+pub use stencil_term::has_rtl;
+use stencil_term::{Block, Lead, PLACEHOLDER_CHAR, Run, Shown};
 use stencil_ui::gfx;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
@@ -45,45 +46,114 @@ struct Cell {
 	cols: u16,
 }
 
+/// The words after which a block's side is settled.
+const SETTLE_WORDS: usize = 32;
+
+/// From this many words on, right-to-left words leading settles a block's side
+/// even within its first row, so rows of that many words or more settle it the
+/// same way at any width.
+const LATCH_WORDS: usize = 8;
+
 /// The direction `block`'s rows are laid out in: the one rule, which painting
 /// applies and the cursor, pointer and selection read back from each row's
-/// [`Order`]. A prompt and its input are left to right. Other text takes the
+/// [`Order`].
+///
+/// A prompt and its input are left to right, and so are lines drawn with box
+/// borders, whose edges then stay in their columns. Other text takes the
 /// direction of most of its words, a word (a run between spaces) having that
 /// of its first strong character; a tie goes to the first such word. The
 /// invisible direction marks don't count: text nobody sees would turn a line
 /// round.
+///
+/// Text arrives a piece at a time, so the count only ever turns a block right
+/// to left: it does once right-to-left words lead at the end of its first row
+/// or after any later word (or any from the [`LATCH_WORDS`]th on), within its
+/// first [`SETTLE_WORDS`]. What is added after a finished row so changes its
+/// side at most once, and the side is a function of the screen's text alone.
 pub fn base_level(block: &Block) -> Level {
-	if block.prompt_input {
+	if block.prompt_input || block.boxed {
 		return Level::ltr();
 	}
-	let (mut ltr, mut rtl) = (0_usize, 0_usize);
-	let mut first = None;
-	let mut counted = false;
-	let chars = block.text.iter().flat_map(|row| row.chars());
-	let chars = chars.filter(|&c| !matches!(c, '\u{200e}' | '\u{200f}'));
-	for class in chars.map(|c| bidi_class(without_control(c))) {
-		let level = match class {
-			BidiClass::WS | BidiClass::B | BidiClass::S => {
-				counted = false;
+	let mut words = Words::default();
+	for (line, text) in block.text.iter().enumerate() {
+		// A list item's letter still being typed is not yet its sign.
+		if line > 0 && is_list_letter(text) {
+			continue;
+		}
+		// Where the first row ends; a later line is past it from its start.
+		let mut row_end = (line == 0).then_some(block.head);
+		let mut counted = false;
+		for (at, c) in text.char_indices() {
+			if row_end.is_some_and(|end| at >= end) {
+				row_end = None;
+				if words.rtl_leads() {
+					return Level::rtl();
+				}
+			}
+			if matches!(c, '\u{200e}' | '\u{200f}') {
 				continue;
-			},
-			BidiClass::L if !counted => {
-				ltr += 1;
-				Level::ltr()
-			},
-			BidiClass::R | BidiClass::AL if !counted => {
-				rtl += 1;
-				Level::rtl()
-			},
-			_ => continue,
-		};
-		counted = true;
-		first.get_or_insert(level);
+			}
+			let rtl = match bidi_class(without_control(c)) {
+				BidiClass::WS | BidiClass::B | BidiClass::S => {
+					counted = false;
+					continue;
+				},
+				BidiClass::L if !counted => false,
+				BidiClass::R | BidiClass::AL if !counted => true,
+				_ => continue,
+			};
+			counted = true;
+			words.add(rtl);
+			if (row_end.is_none() || words.total() >= LATCH_WORDS) && words.rtl_leads() {
+				return Level::rtl();
+			}
+			if words.total() == SETTLE_WORDS {
+				return Level::ltr();
+			}
+		}
+		if line == 0 && words.total() < LATCH_WORDS && words.rtl_leads() {
+			return Level::rtl();
+		}
 	}
-	match rtl.cmp(&ltr) {
-		Ordering::Greater => Level::rtl(),
-		Ordering::Less => Level::ltr(),
-		Ordering::Equal => first.unwrap_or_else(Level::ltr),
+	Level::ltr()
+}
+
+/// Whether `text` is one letter, which `.` or `)` would make a list's sign.
+fn is_list_letter(text: &str) -> bool {
+	let text = text.strip_prefix('(').unwrap_or(text);
+	let mut chars = text.chars();
+	chars.next().is_some_and(char::is_alphabetic) && chars.next().is_none()
+}
+
+/// The words counted so far, by direction.
+#[derive(Default)]
+struct Words {
+	ltr:   usize,
+	rtl:   usize,
+	/// Whether the first of them reads right to left.
+	first: Option<bool>,
+}
+
+impl Words {
+	fn add(&mut self, rtl: bool) {
+		if rtl {
+			self.rtl += 1;
+		} else {
+			self.ltr += 1;
+		}
+		self.first.get_or_insert(rtl);
+	}
+
+	const fn total(&self) -> usize {
+		self.ltr + self.rtl
+	}
+
+	fn rtl_leads(&self) -> bool {
+		match self.rtl.cmp(&self.ltr) {
+			Ordering::Greater => true,
+			Ordering::Less => false,
+			Ordering::Equal => self.first == Some(true),
+		}
 	}
 }
 
@@ -110,13 +180,23 @@ impl Order {
 	/// The visual order of a row `cols` columns wide showing `runs`, and the
 	/// runs to paint for it; `None` when the row shows as it is. A row with
 	/// an OSC 66 block or an image placeholder does too: those are pinned to
-	/// their columns. `base` gives the row's direction, and is asked only for
-	/// a row with a right-to-left letter.
-	pub fn of(runs: &[Run], cols: u16, base: impl FnOnce() -> Level) -> Option<(Self, Vec<Run>)> {
-		if !runs.iter().any(|run| has_rtl(&run.text)) {
+	/// their columns. `base` gives the row's direction. It is asked for a row
+	/// with a right-to-left letter and, when `held` says the screen may hold
+	/// one ([`Shown::holds_rtl`]), for any row with text.
+	pub fn of(
+		runs: &[Run],
+		cols: u16,
+		held: bool,
+		base: impl FnOnce() -> Level,
+	) -> Option<(Self, Vec<Run>)> {
+		let own_rtl = runs.iter().any(|run| has_rtl(&run.text));
+		if !own_rtl && (!held || runs.iter().all(|run| run.text.trim().is_empty())) {
 			return None;
 		}
 		let base = base();
+		if !own_rtl && !base.is_rtl() {
+			return None;
+		}
 		let (cells, text) = cells(runs, cols)?;
 		let info = BidiInfo::new(&text, Some(base));
 		let [para] = info.paragraphs.as_slice() else {
@@ -124,10 +204,24 @@ impl Order {
 		};
 		let levels = info.reordered_levels(para, para.range.clone());
 		let mut at = 0;
+		// The text of a row without right-to-left letters stays as typed, one
+		// left-to-right stretch (a path's `/`, a sentence's full stop), while
+		// its indent and signs other than letters take the block's side as the
+		// other rows' do.
+		let typed = if own_rtl {
+			0..0
+		} else {
+			Lead::of(&text).body..text.trim_end().len()
+		};
+		let embedded = Level::new(2).ok()?;
 		let levels: Vec<Level> = cells
 			.iter()
 			.map(|cell| {
-				let level = levels[at];
+				let level = if typed.contains(&at) {
+					embedded
+				} else {
+					levels[at]
+				};
 				at += cell.text.as_ref().map_or(1, |(_, range)| range.len());
 				level
 			})
@@ -236,25 +330,6 @@ pub fn caret(shape: CaretShape, cell: gfx::Rect, rtl: bool) -> gfx::Rect {
 	rect
 }
 
-/// Whether `text` has a letter or number of a right-to-left script. Bidi
-/// controls don't count: a row in other scripts always shows as printed.
-pub fn has_rtl(text: &str) -> bool {
-	// The UTF-8 lead bytes of those characters: Latin, box drawing and CJK
-	// text have none of them.
-	text.bytes().any(|b| matches!(b, 0xd6..=0xe0 | 0xef | 0xf0))
-		&& text.chars().any(|c| {
-			matches!(
-				c,
-				'\u{590}'..='\u{61b}'
-					| '\u{61d}'..='\u{8ff}'
-					| '\u{fb1d}'..='\u{fdff}'
-					| '\u{fe70}'..='\u{fefe}'
-					| '\u{10800}'..='\u{10fff}'
-					| '\u{1e800}'..='\u{1efff}'
-			)
-		})
-}
-
 /// The cells of a row `cols` columns wide showing `runs`, in logical order,
 /// and their text (a space for a blank no run reports); `None` when a run's
 /// cells don't move freely.
@@ -344,8 +419,9 @@ mod tests {
 	fn order(input: &str, cols: u16) -> Option<(Order, Vec<String>)> {
 		let mut screen = Screen::new(cols, 1);
 		screen.feed(input.as_bytes());
-		let base = || base_level(&screen.shown().block_at_range(0));
-		let (order, runs) = Order::of(&screen.runs(0), cols, base)?;
+		let shown_screen = screen.shown();
+		let base = || base_level(&shown_screen.block_at_range(0));
+		let (order, runs) = Order::of(&screen.runs(0), cols, shown_screen.holds_rtl(), base)?;
 		let mut shown = vec![" ".to_owned(); usize::from(cols)];
 		for run in &runs {
 			let width = usize::from(char_cols(run).expect("one width"));
@@ -384,26 +460,62 @@ mod tests {
 		assert_eq!(shown("$ שלום"), "              םולש $");
 	}
 
+	/// The direction of a block of `lines`, the first row of which is `head`
+	/// bytes long (0: the whole first line).
+	fn level(lines: &[&str], head: usize) -> Level {
+		base_level(&Block {
+			rows:         0..lines.len() as i64,
+			text:         lines.iter().map(|&line| line.to_owned()).collect(),
+			head:         if head == 0 {
+				lines.first().map_or(0, |line| line.len())
+			} else {
+				head
+			},
+			prompt_input: false,
+			boxed:        false,
+		})
+	}
+
 	#[test]
 	fn words_vote_by_their_first_strong_character() {
-		let level = |rows: &[&str]| {
-			base_level(&Block {
-				rows:         0..rows.len() as i64,
-				text:         rows.iter().map(|&row| row.to_owned()).collect(),
-				prompt_input: false,
-			})
-		};
+		let level = |lines: &[&str]| level(lines, 0);
 		for none in ["", "12 + (3)", "١٢ + ٣"] {
 			assert_eq!(level(&[none]), Level::ltr(), "{none:?}");
 		}
 		assert_eq!(level(&["12 (שלום) עולם abc"]), Level::rtl());
-		// The wrap splits no word: two against two, and `abc` came first.
-		assert_eq!(level(&["abc abc של", "ום שלום"]), Level::ltr());
+		// Two against two, and `abc` came first.
+		assert_eq!(level(&["abc abc שלום שלום"]), Level::ltr());
+		// A line's end parts two words.
+		assert_eq!(level(&["abc abc", "שלום שלום שלום"]), Level::rtl());
 		// An invisible isolate hides no word from the count.
 		assert_eq!(level(&["a \u{2067}שלום שלום\u{2069}"]), Level::rtl());
 		// Marks nobody sees add no words.
 		assert_eq!(level(&["ls ש \u{200f} \u{200f}"]), Level::ltr());
 		assert_eq!(level(&["שלום ls \u{200e} \u{200e}"]), Level::rtl());
+	}
+
+	#[test]
+	fn a_block_turns_right_to_left_once_and_settles() {
+		// The first row leads, and nothing after it turns the block back.
+		assert_eq!(level(&["שלום עולם", "one two three four five"], 0), Level::rtl());
+		// Right-to-left words leading later turn it, whatever follows them.
+		assert_eq!(level(&["ab cd", "שלום עולם טוב ef gh ij kl"], 0), Level::rtl());
+		// A first line's end is judged whole, its start is not: one row of
+		// fewer than eight words.
+		assert_eq!(level(&["שלום is a word"], 0), Level::ltr());
+		// The first of its two rows leads, so the second changes nothing.
+		let wrapped = "שלום abc def עולם טוב ghi jkl mno";
+		assert_eq!(level(&[wrapped], "שלום abc def עולם ".len()), Level::rtl());
+		assert_eq!(level(&[wrapped], 0), Level::ltr());
+		// Past the settling words, nothing counts.
+		let english = ["word"; SETTLE_WORDS].join(" ");
+		let hebrew = ["מילה"; 40].join(" ");
+		assert_eq!(level(&[&english, &hebrew], 0), Level::ltr());
+		assert_eq!(level(&[&hebrew, &english], 0), Level::rtl());
+		// A list letter still being typed is not counted.
+		assert_eq!(level(&["ab", "א"], 0), Level::ltr());
+		assert_eq!(level(&["ab", "(א"], 0), Level::ltr());
+		assert_eq!(level(&["ab", "אב אג"], 0), Level::rtl());
 	}
 
 	#[test]
@@ -441,7 +553,7 @@ mod tests {
 		let mut screen = Screen::new(8, 1);
 		screen.feed("a\x1b[31mשל\x1b[mום".as_bytes());
 		screen.select((0, 2), (0, 3));
-		let (_, runs) = Order::of(&screen.runs(0), 8, Level::ltr).expect("reordered");
+		let (_, runs) = Order::of(&screen.runs(0), 8, true, Level::ltr).expect("reordered");
 		let red = stencil_term::Color::Indexed(1);
 		let runs: Vec<_> = runs
 			.iter()
@@ -478,7 +590,7 @@ mod tests {
 		let mut runs = screen.runs(0);
 		runs.truncate(1);
 		runs.push(Run { text: String::new(), clusters: vec![0], col: 1, cols: 1, ..runs[0].clone() });
-		assert_eq!(Order::of(&runs, 2, Level::ltr), None);
+		assert_eq!(Order::of(&runs, 2, true, Level::ltr), None);
 	}
 
 	#[test]

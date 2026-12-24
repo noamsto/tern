@@ -48,7 +48,7 @@ use std::{
 use stencil_color::Rgb8;
 
 pub use self::{
-	block::Block,
+	block::{Block, Lead, has_rtl},
 	dcs::TmuxControl,
 	elide::MarkerClick,
 	export::{Capture, CaptureFormat},
@@ -550,6 +550,11 @@ struct ScrollState {
 	/// clear blocks they cut (`clear_multicells_intersecting`, on every
 	/// scroll) skip looking for them.
 	blocks:              bool,
+	/// Some line (grid, stash or scrollback) may hold a right-to-left letter.
+	/// Set by printing one and by restoring a snapshot whose writer had it
+	/// set (or predates saving it), and never cleared; while false, renderers
+	/// need not look up the block of a row without such letters.
+	rtl:                 bool,
 }
 
 /// Escape-sequence state beside the cursor and modes: scroll region, tab stops,
@@ -831,6 +836,7 @@ impl Screen {
 				marker:              None,
 				marker_version:      0,
 				blocks:              false,
+				rtl:                 false,
 			},
 			vt: VtState {
 				saved:       [None, None],

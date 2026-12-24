@@ -9,7 +9,7 @@
 
 use xutf::is_emoji_presentation_base;
 
-use super::{Charset, Screen};
+use super::{Charset, Screen, has_rtl};
 use crate::{
 	cell::{Cell, Line, Multicell, Width},
 	parser::Osc,
@@ -39,6 +39,9 @@ impl Screen {
 		self.shell.command_drew |= !self.shell.command_hello;
 		let bytes = text.as_bytes();
 		self.writing_row(self.cursor.row);
+		if !ascii && !self.scroll.rtl {
+			self.scroll.rtl = has_rtl(text);
+		}
 		if ascii
 			&& let Some(&last) = bytes.last()
 			&& self.can_draw_ascii()
@@ -149,6 +152,7 @@ impl Screen {
 		if text.is_empty() {
 			return;
 		}
+		self.scroll.rtl |= has_rtl(&text);
 		if command.width != 0 {
 			// A fixed width: all of the text is rendered in one block.
 			let text: String = text.chars().take(MAX_CLUSTER_CHARS).collect();
@@ -2058,6 +2062,14 @@ mod tests {
 		s.feed("庄".as_bytes());
 		assert!(block_at(&s, 0, 0).is_some());
 		assert_eq!((cx(&s), cy(&s)), (3, 0));
+	}
+
+	#[test]
+	fn osc66_text_counts_as_right_to_left_text() {
+		let mut s = screen(6, 2);
+		assert!(!s.scroll.rtl);
+		s.feed("\x1b]66;w=4;שלום\x07".as_bytes());
+		assert!(s.scroll.rtl);
 	}
 
 	#[test]

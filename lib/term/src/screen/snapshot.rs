@@ -212,17 +212,19 @@ impl Screen {
 
 	/// `history` encoded with the fields the scrollback leaves to its screen
 	/// ([`Screen::history_header_len`] bytes): the width its lines were
-	/// wrapped at and whether one may hold an OSC 66 block.
+	/// wrapped at and whether one may hold an OSC 66 block or a right-to-left
+	/// letter.
 	fn encode_history(&self, mut history: pb::History) -> Vec<u8> {
 		history.cols = size_code(self.cols);
 		history.blocks = Some(self.scroll.blocks);
+		history.rtl = Some(self.scroll.rtl);
 		history.encode_to_vec()
 	}
 
 	/// What [`Screen::encode_history`] adds to the scrollback's bytes: `cols`
-	/// (tag and varint) and `blocks` (tag and byte).
+	/// (tag and varint), `blocks` and `rtl` (a tag and a byte each).
 	fn history_header_len(&self) -> usize {
-		1 + encoded_len_varint(u64::from(size_code(self.cols))) + 2
+		1 + encoded_len_varint(u64::from(size_code(self.cols))) + 4
 	}
 
 	/// Puts the scrollback a [`Screen::save_history`] describes above this
@@ -242,8 +244,10 @@ impl Screen {
 		};
 		let cols = usize::try_from(message.cols).map_err(|_| Corrupt)?;
 		let blocks = message.blocks.unwrap_or(true);
+		let rtl = message.rtl.unwrap_or(true);
 		let mut older = Scrollback::restore(message)?;
 		self.scroll.blocks |= blocks;
+		self.scroll.rtl |= rtl;
 		if cols != self.cols
 			&& let Ok(c) = u16::try_from(cols)
 		{
@@ -305,6 +309,7 @@ impl Screen {
 		let (cols, rows) = (usize::from(c), usize::from(rw));
 		let mut s = Self::with_config(c, rw, config);
 		s.scroll.blocks = m.blocks.unwrap_or(true);
+		s.scroll.rtl = m.rtl.unwrap_or(true);
 		s.grid = grid_of(&m.grid, &m.grid_statuses, rows, cols)?;
 		if let Some(main) = &m.main_stash {
 			s.scroll.main_stash = Some(grid_of(main, &m.main_stash_statuses, rows, cols)?);
@@ -470,6 +475,7 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 		command_line: s.shell.command_line.clone(),
 		command_drew: s.shell.command_drew,
 		blocks: Some(s.scroll.blocks),
+		rtl: Some(s.scroll.rtl),
 		active_link: s.vt.active_link,
 		link_keys: s.vt.links.keys().map(<[u8]>::to_vec).collect(),
 		surfaces_next: s.tsp.surfaces.next,
@@ -1351,6 +1357,46 @@ mod tests {
 			.restore_history(&old_history.encode_to_vec())
 			.expect("restores history");
 		assert!(copy.scroll.blocks);
+	}
+
+	/// Rows without right-to-left letters are looked up only once a screen
+	/// may hold one, so a restored screen keeps that from its writer, and a
+	/// writer predating the field counts as having one.
+	#[test]
+	fn restoring_keeps_whether_rtl_letters_may_exist() {
+		let mut plain = Screen::new(20, 3);
+		plain.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+		assert!(!round_trip(&plain).scroll.rtl);
+
+		let mut hebrew = Screen::new(20, 3);
+		hebrew.feed("שלום\r\n\r\n\r\n\r\nend".as_bytes());
+		assert!(round_trip(&hebrew).scroll.rtl);
+		let mut copy = Screen::restore(&hebrew.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&plain.save_history())
+			.expect("restores history");
+		assert!(copy.scroll.rtl, "plain history must not clear the screen's");
+		let mut copy = Screen::restore(&plain.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&hebrew.save_history())
+			.expect("restores history");
+		assert!(copy.scroll.rtl);
+
+		let mut old_screen = pb::Screen::from(&plain);
+		old_screen.rtl = None;
+		assert!(
+			Screen::from_message(old_screen, Config::default())
+				.expect("restores")
+				.scroll
+				.rtl
+		);
+		let mut old_history = pb::History::decode(&*plain.save_history()).expect("decodes");
+		old_history.rtl = None;
+		let mut copy = Screen::restore(&plain.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&old_history.encode_to_vec())
+			.expect("restores history");
+		assert!(copy.scroll.rtl);
 	}
 
 	#[test]

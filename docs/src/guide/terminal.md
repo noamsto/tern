@@ -33,11 +33,13 @@ In the same section:
   shell still decides what completes.
 - **Native program surfaces**: programs that speak the Tern Surface
   Protocol, such as omp, draw native views.
-- **Right-to-left text**: text such as Hebrew shows in reading order, row by
-  row. A shell's prompt and the command typed at it stay on the left (this
-  needs shell integration). Other lines go the way most of their words do, so
-  a mostly Hebrew line sits at the right edge. A program that orders text
-  itself turns this off with `CSI 8 l`.
+- **Right-to-left text**: text such as Hebrew shows in reading order. A
+  paragraph or list takes one side, the way most of its words go, so every row
+  of a mostly Hebrew one sits at the right edge, English rows too. A blank line
+  or a change of indent starts another paragraph. A shell's prompt and the
+  command typed at it stay on the left (this needs shell integration), as do
+  rows drawn with box borders. A program that orders text itself turns this off
+  with `CSI 8 l`.
 
 ## Scrollback and find
 
