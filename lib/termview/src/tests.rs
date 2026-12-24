@@ -1696,7 +1696,7 @@ impl Cells20 {
 		let term = Terminal::remote(stencil_term::Screen::new(20, rows), Silent, &inbox);
 		let source: TermSource = Rc::new(RefCell::new(term));
 		let handle = GridHandle::mount(&mut ui, body, source);
-		ui.set_style(handle.root(), &format!("width:160px;height:{}px", 17 * rows));
+		ui.set_style(handle.root(), format!("width:160px;height:{}px", 17 * rows));
 		handle.with_grid(&mut ui, |grid, ui| {
 			grid.adopt_cell(ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		});
