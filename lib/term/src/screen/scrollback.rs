@@ -809,6 +809,7 @@ impl Scrollback {
 			landmarks,
 			hot_statuses: pack::bar_statuses(&self.hot),
 			blocks: None,
+			rtl: None,
 		}
 	}
 
@@ -851,6 +852,7 @@ impl Scrollback {
 			landmarks,
 			hot_statuses,
 			blocks: None,
+			rtl: None,
 		}
 	}
 
@@ -918,6 +920,7 @@ impl Scrollback {
 			landmarks,
 			hot_statuses,
 			blocks: None,
+			rtl: None,
 		};
 		(history, start)
 	}

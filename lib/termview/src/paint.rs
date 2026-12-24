@@ -435,8 +435,7 @@ pub struct Row {
 	/// How its columns are reordered for right-to-left text (`None`: shown as
 	/// the screen holds them).
 	order:    Option<bidi::Order>,
-	/// The direction [`Row::set_from`] asked for (`None`: the row holds no
-	/// right-to-left text, or is not reordered).
+	/// The direction [`Row::set_from`] asked for (`None`: it did not ask).
 	base:     Option<Level>,
 	/// Where [`Row::set_from`] read the runs (`None`: set otherwise).
 	source:   Option<Source>,
@@ -459,6 +458,10 @@ pub struct Source {
 	/// The columns of a row that shows right-to-left text in reading order;
 	/// `None` shows the cells as they are.
 	pub bidi:  Option<u16>,
+	/// Whether the screen may hold right-to-left text
+	/// ([`stencil_term::Shown::holds_rtl`]): a row without any then takes its
+	/// block's side too.
+	pub held:  bool,
 }
 
 impl Row {
@@ -481,8 +484,8 @@ impl Row {
 	/// false when they are unchanged. `stamped`: `read` returns what the
 	/// screen holds at `source` and nothing else, so it is called only when
 	/// `source` is not where the runs shown were read, or `base`, the
-	/// direction of a row with right-to-left text, has changed: other rows of
-	/// its block decide it too.
+	/// direction it asked for last time, has changed: other rows of its block
+	/// decide it too.
 	pub fn set_from(
 		&mut self,
 		source: Source,
@@ -497,7 +500,7 @@ impl Row {
 		let mut asked = None;
 		let ordered = source
 			.bidi
-			.and_then(|cols| bidi::Order::of(&runs, cols, || *asked.insert(base())));
+			.and_then(|cols| bidi::Order::of(&runs, cols, source.held, || *asked.insert(base())));
 		let (order, runs) = match ordered {
 			Some((order, shown)) => (Some(order), shown),
 			None => (None, runs),
@@ -1595,7 +1598,7 @@ mod tests {
 		frame.rows.resize_with(4, Row::default);
 		// Absolute lines 10..14: row r shows abs r + 10, stamp abs + 10.
 		for (r, row) in (10..).zip(&mut frame.rows) {
-			row.set_from(Source { stamp: r + 10, abs: r, bidi: None }, true, Level::ltr, || {
+			row.set_from(Source { stamp: r + 10, abs: r, bidi: None, held: false }, true, Level::ltr, || {
 				runs(&r.to_string())
 			});
 		}
@@ -1613,7 +1616,7 @@ mod tests {
 		for (r, row) in (11..).zip(&mut frame.rows) {
 			let kept = r < 14;
 			let read =
-				row.set_from(Source { stamp: r + 10, abs: r, bidi: None }, true, Level::ltr, || {
+				row.set_from(Source { stamp: r + 10, abs: r, bidi: None, held: false }, true, Level::ltr, || {
 					assert!(!kept, "abs line {r} is read again");
 					runs(&r.to_string())
 				});

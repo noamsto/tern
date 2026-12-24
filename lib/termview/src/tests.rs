@@ -1681,6 +1681,11 @@ struct Cells20 {
 
 impl Cells20 {
 	fn new(input: &str) -> Self {
+		Self::tall(4, input)
+	}
+
+	/// [`Cells20::new`] with `rows` rows.
+	fn tall(rows: u16, input: &str) -> Self {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Document::new();
@@ -1688,10 +1693,10 @@ impl Cells20 {
 		ui.set_viewport(800.0, 600.0, 1.0);
 		let body = ui.body();
 		let inbox = stencil_term::Inbox::new();
-		let term = Terminal::remote(stencil_term::Screen::new(20, 4), Silent, &inbox);
+		let term = Terminal::remote(stencil_term::Screen::new(20, rows), Silent, &inbox);
 		let source: TermSource = Rc::new(RefCell::new(term));
 		let handle = GridHandle::mount(&mut ui, body, source);
-		ui.set_style(handle.root(), "width:160px;height:68px");
+		ui.set_style(handle.root(), &format!("width:160px;height:{}px", 17 * rows));
 		handle.with_grid(&mut ui, |grid, ui| {
 			grid.adopt_cell(ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		});
@@ -1732,6 +1737,32 @@ impl Cells20 {
 			let selected = runs.iter().filter(|r| r.selected);
 			(text, selected.flat_map(|r| r.col..r.col + r.cols).collect())
 		})
+	}
+
+	/// The side each of the first `rows` rows sits at, by where it has more
+	/// room: `R` the right edge, `L` the left, `-` for a blank one.
+	fn sides(&mut self, rows: usize) -> String {
+		(0..rows)
+			.map(|row| {
+				let text = self.row(row).0;
+				let ink = text.trim();
+				if ink.is_empty() {
+					return '-';
+				}
+				let before = text.chars().take_while(|&c| c == ' ').count();
+				let after = 20 - before - ink.chars().count();
+				if before > after { 'R' } else { 'L' }
+			})
+			.collect()
+	}
+
+	/// Scrolls the view `delta` lines back into history.
+	fn scroll(&mut self, delta: i32) {
+		self.with(|grid, ui, term| {
+			term.scroll(delta);
+			grid.draw(ui, term);
+		});
+		self.ui.update(0.0);
 	}
 
 	/// The cursor's (row, column) and its box's left edge.
@@ -1775,10 +1806,10 @@ fn the_cursor_shows_where_right_to_left_typing_goes() {
 	assert_eq!(cells.cursor(), (Some((0, 15)), Some(126.0)));
 	cells.feed("\x1b[H");
 	assert_eq!(cells.cursor(), (Some((0, 19)), Some(158.0)), "on the first letter");
-	cells.feed("\r\nabc שלום\x1b[2;2H");
-	assert_eq!(cells.cursor(), (Some((1, 1)), Some(8.0)), "in left-to-right text");
-	cells.feed("\x1b[2;5H");
-	assert_eq!(cells.cursor(), (Some((1, 7)), Some(62.0)), "on the row's first Hebrew letter");
+	cells.feed("\r\n\r\nabc שלום\x1b[3;2H");
+	assert_eq!(cells.cursor(), (Some((2, 1)), Some(8.0)), "in left-to-right text");
+	cells.feed("\x1b[3;5H");
+	assert_eq!(cells.cursor(), (Some((2, 7)), Some(62.0)), "on the row's first Hebrew letter");
 }
 
 #[test]
@@ -1795,17 +1826,17 @@ fn assistive_technologies_read_logical_text_and_caret() {
 
 #[test]
 fn the_pointer_finds_the_logical_column_of_the_character_under_it() {
-	let mut cells = Cells20::new("שלום\r\nabc שלום\r\nplain");
+	let mut cells = Cells20::new("שלום\r\n\r\nabc שלום\r\nplain");
 	let mut at = |row, col| cells.with(|grid, ui, _| grid.logical_col(ui, row, col));
 	assert_eq!((at(0, 19), at(0, 16), at(0, 15)), (0, 3, 4));
-	assert_eq!((at(1, 2), at(1, 4), at(1, 7), at(1, 8)), (2, 7, 4, 8));
-	assert_eq!(at(2, 3), 3);
+	assert_eq!((at(2, 2), at(2, 4), at(2, 7), at(2, 8)), (2, 7, 4, 8));
+	assert_eq!(at(3, 3), 3);
 	assert_eq!(at(9, 3), 3, "a row that is not drawn");
 }
 
 #[test]
 fn a_programs_pixel_mouse_reports_name_the_cell_its_cell_reports_do() {
-	let mut cells = Cells20::new("שלום\r\nplain");
+	let mut cells = Cells20::new("שלום\r\n\r\nplain");
 	let mut at = |row: u16, col: f32| {
 		cells.with(|grid, ui, term| {
 			let origin = ui.rect_now(grid.drawn.rows_el).raw();
@@ -1817,7 +1848,7 @@ fn a_programs_pixel_mouse_reports_name_the_cell_its_cell_reports_do() {
 	};
 	assert_eq!(at(0, 19.5), ((0, 0), (4, 8)));
 	assert_eq!(at(0, 16.25), ((0, 3), (26, 8)));
-	assert_eq!(at(1, 3.5), ((1, 3), (28, 25)));
+	assert_eq!(at(2, 3.5), ((2, 3), (28, 42)));
 	// Past either edge: still in the cell reported.
 	assert_eq!(at(0, -0.5), ((0, 19), (152, 8)));
 	assert_eq!(at(0, 20.5), ((0, 0), (7, 8)));
@@ -1825,7 +1856,7 @@ fn a_programs_pixel_mouse_reports_name_the_cell_its_cell_reports_do() {
 
 #[test]
 fn text_rects_are_where_the_screens_cells_show() {
-	let mut cells = Cells20::new("abc שלום def\r\nקובץ a.rs");
+	let mut cells = Cells20::new("abc שלום def\r\n\r\nקובץ a.rs");
 	let mut rects = |row, col, cols| {
 		cells.with(|grid, ui, _| {
 			let left = ui.rect_now(grid.drawn.rows_el).raw().x;
@@ -1838,19 +1869,19 @@ fn text_rects_are_where_the_screens_cells_show() {
 	};
 	assert_eq!(rects(0, 0, 3), [(0.0, 3.0)]);
 	assert_eq!(rects(0, 2, 4), [(2.0, 2.0), (6.0, 2.0)], "split between two directions");
-	assert_eq!(rects(1, 5, 4), [(11.0, 4.0)], "a path in a Hebrew row");
+	assert_eq!(rects(2, 5, 4), [(11.0, 4.0)], "a path in a Hebrew row");
 }
 
 #[test]
 fn a_drag_selects_and_copies_logical_text() {
-	let mut cells = Cells20::new("שלום עולם\r\nabc שלום def");
+	let mut cells = Cells20::new("שלום עולם\r\n\r\nabc שלום def");
 	// From the first letter, at the right edge, to the first word's last.
 	assert_eq!(cells.drag((0, 19), (0, 16)).as_deref(), Some("שלום"));
 	assert_eq!(cells.row(0), ("           םלוע םולש".to_owned(), vec![16, 17, 18, 19]));
 	// From Latin into Hebrew: what lies between in reading order, which
 	// shows as two stretches.
-	assert_eq!(cells.drag((1, 0), (1, 6)).as_deref(), Some("abc של"));
-	assert_eq!(cells.row(1), ("abc םולש def".to_owned(), vec![0, 1, 2, 3, 6, 7]));
+	assert_eq!(cells.drag((2, 0), (2, 6)).as_deref(), Some("abc של"));
+	assert_eq!(cells.row(2), ("abc םולש def".to_owned(), vec![0, 1, 2, 3, 6, 7]));
 }
 
 #[test]
@@ -1919,11 +1950,12 @@ fn a_prompt_row_stays_on_the_left() {
 
 #[test]
 fn most_of_a_rows_words_decide_its_direction() {
-	let mut cells = Cells20::new("שלום is a word\r\ngit הוא כלי טוב\r\nabc שלום\r\nשלום abc");
+	let mut cells = Cells20::new("שלום is a word\r\n\r\ngit הוא כלי טוב");
 	assert_eq!(cells.row(0).0, "םולש is a word", "English opening with a Hebrew word");
-	assert_eq!(cells.row(1).0, "     בוט ילכ אוה git", "Hebrew opening with an English word");
-	assert_eq!(cells.row(2).0, "abc םולש", "a tie goes to the first word");
-	assert_eq!(cells.row(3).0, "            abc םולש");
+	assert_eq!(cells.row(2).0, "     בוט ילכ אוה git", "Hebrew opening with an English word");
+	let mut cells = Cells20::new("abc שלום\r\n\r\nשלום abc");
+	assert_eq!(cells.row(0).0, "abc םולש", "a tie goes to the first word");
+	assert_eq!(cells.row(2).0, "            abc םולש");
 }
 
 #[test]
@@ -1996,4 +2028,165 @@ fn a_line_too_long_to_weigh_stays_on_the_left() {
 	cells.feed("א");
 	assert_eq!(cells.row(2).0, "גבא גבא גבא גבא גבא ");
 	assert_eq!(cells.row(3).0, "א");
+}
+
+#[test]
+fn every_row_of_a_hard_wrapped_paragraph_takes_one_side() {
+	let mut mixed = Cells20::new("שלום לכולם היום\r\nthe new API now שם\r\nולהתראות מחר");
+	assert_eq!(mixed.sides(3), "RRR", "a mostly English middle row");
+	assert_eq!(mixed.row(1).0, "  םש the new API now");
+	let mut opens = Cells20::new("abc שלום לכולם\r\nשורה שניה כאן\r\nwe end");
+	assert_eq!(opens.sides(3), "RRR", "a first row that opens in English");
+	let mut english = Cells20::new("the app says שלום\r\nשלום עולם טוב מאוד");
+	assert_eq!(english.sides(2), "RR", "a mostly English first row");
+	let mut other = Cells20::new("we ship it on monday\r\nשלום עולם\r\nand then we rest");
+	assert_eq!(other.sides(3), "LLL", "an English paragraph");
+	// Box characters inside prose draw no box.
+	let mut dashes = Cells20::new("שלום לכולם היום\r\na ─ b │ c ├ d שם\r\nולהתראות מחר");
+	assert_eq!(dashes.sides(3), "RRR");
+}
+
+#[test]
+fn a_blank_line_or_another_indent_splits_blocks() {
+	let mut blank = Cells20::new("שלום עולם\r\n\r\nplain words");
+	assert_eq!(blank.sides(3), "R-L");
+	let mut indent = Cells20::new("שלום עולם\r\n    some code\r\nplain words");
+	assert_eq!(indent.sides(3), "RLL");
+	let mut deeper = Cells20::new("plain words\r\n    שלום עולם");
+	assert_eq!(deeper.sides(2), "LR");
+}
+
+#[test]
+fn a_list_takes_one_side_with_its_continuations() {
+	let mut bullets =
+		Cells20::tall(5, "- פריט ראשון\r\n  with more text\r\n- git status\r\n  עוד שורה אחת");
+	assert_eq!(bullets.sides(4), "RRRR");
+	assert_eq!(bullets.row(2).0, "        git status -");
+	let mut numbers = Cells20::new("1. שלום עולם\r\n   abc def\r\n2. npm test\r\n3. עולם");
+	assert_eq!(numbers.sides(4), "RRRR");
+	// Claude Code's answers hang under their bullet.
+	let mut answer = Cells20::new("● הנה מה שמצאתי\r\n  the build ok\r\n  - בדיקות");
+	assert_eq!(answer.sides(3), "RRR");
+}
+
+#[test]
+fn markers_do_not_vote() {
+	// Counted, the letters would outvote the Hebrew words.
+	let mut letters = Cells20::new("a) שלום\r\nb) עולם\r\nc) abc");
+	assert_eq!(letters.sides(3), "RRR");
+	let mut boxes = Cells20::new("- [x] שלום\r\n- [x] abc");
+	assert_eq!(boxes.sides(2), "RR");
+	let mut quote = Cells20::new("> שלום עולם\r\n> we say");
+	assert_eq!(quote.sides(2), "RR");
+	assert_eq!(quote.row(1).0, "            we say <");
+}
+
+#[test]
+fn a_prompt_parts_two_outputs() {
+	let output = "\x1b]133;C\x07";
+	let mut cells =
+		Cells20::new(&format!("{output}שלום עולם\r\n{PROMPT}ls\r\n{output}plain words"));
+	assert_eq!(cells.sides(3), "RLL");
+	let mut cells =
+		Cells20::new(&format!("{output}plain words\r\n{PROMPT}ls\r\n{output}שלום עולם"));
+	assert_eq!(cells.sides(3), "LLR");
+}
+
+#[test]
+fn a_boxed_row_stays_out_of_the_prose_beside_it() {
+	let mut cells = Cells20::new("שלום עולם טוב\r\n┌──────┐\r\n│ name │\r\n└──────┘");
+	assert_eq!(cells.sides(4), "RLLL");
+	assert_eq!(cells.row(2).0, "│ name │");
+	// Every row of a box keeps its borders in their columns.
+	let mut boxed = Cells20::new("│ שלום עולם │\r\n│ name      │\r\n│ עוד       │");
+	assert_eq!(
+		[boxed.row(0).0, boxed.row(1).0, boxed.row(2).0],
+		["│ םלוע םולש │", "│ name      │", "│ דוע       │"]
+	);
+}
+
+#[test]
+fn a_row_without_hebrew_moves_with_its_block_as_typed() {
+	let mut cells = Cells20::new("שלום עולם\r\nhttps://a.dev/x/\r\n/usr/bin/env -S.");
+	assert_eq!(cells.sides(3), "RRR");
+	assert_eq!(cells.row(1).0, "    https://a.dev/x/");
+	assert_eq!(cells.row(2).0, "    /usr/bin/env -S.");
+	// The cursor, pointer, selection and links use the same columns.
+	cells.feed("\x1b[2;1H");
+	assert_eq!(cells.cursor().0, Some((1, 4)));
+	cells.with(|grid, ui, _| {
+		assert_eq!((grid.logical_col(ui, 1, 4), grid.logical_col(ui, 1, 19)), (0, 15));
+		let left = ui.rect_now(grid.drawn.rows_el).raw().x;
+		let rects = grid.text_rects(ui, 1, 8, 5);
+		let spans: Vec<_> = rects.iter().map(|r| ((r.x - left) / 8.0, r.w / 8.0)).collect();
+		assert_eq!(spans, [(12.0, 5.0)], "`a.dev`");
+	});
+	assert_eq!(cells.drag((2, 5), (2, 7)).as_deref(), Some("usr"));
+	assert_eq!(cells.row(2).1, [5, 6, 7]);
+	// A block with no Hebrew at all stays left, on the same screen.
+	let mut plain = Cells20::new("שלום\r\n\r\nplain\r\nwords");
+	assert_eq!(plain.sides(4), "R-LL");
+}
+
+#[test]
+fn a_row_drawn_before_any_hebrew_moves_once_its_block_reads_right_to_left() {
+	let mut cells = Cells20::new("plain words\r\n");
+	assert_eq!(cells.sides(1), "L");
+	cells.feed("שלום עולם טוב מאוד");
+	assert_eq!(cells.sides(2), "RR");
+}
+
+/// Feeds `input` a character at a time and returns what the first row showed,
+/// each time it changed once a second row had something on it.
+fn repaints(input: &str) -> Vec<String> {
+	// Six rows, so that nothing scrolls the first one away.
+	let mut cells = Cells20::tall(6, "");
+	let mut seen: Vec<String> = Vec::new();
+	for c in input.chars() {
+		cells.feed(c.encode_utf8(&mut [0; 4]));
+		if cells.sides(2).ends_with('-') {
+			continue;
+		}
+		let row = cells.row(0).0;
+		if seen.last() != Some(&row) {
+			seen.push(row);
+		}
+	}
+	seen
+}
+
+#[test]
+fn a_finished_row_changes_side_at_most_once_as_text_streams_in() {
+	// Lines the program breaks itself, the second turning the block.
+	let lines = "abc def של\r\nשלום עולם טוב abc def\r\nghi jkl mno pqr\r\nמילה";
+	assert_eq!(repaints(lines), ["abc def לש", "          לש abc def"]);
+	// One line the terminal wraps, whose words tie and part again.
+	let wrapped = "שלום abc def עולם טוב ghi jkl ועוד";
+	assert_eq!(repaints(wrapped), ["וט םלוע abc def םולש"]);
+	// A list letter on its way to being a sign, and a dash of box drawing.
+	assert_eq!(repaints("ab cd\r\nא. xy zw"), ["ab cd"]);
+	assert_eq!(repaints("שלום עולם\r\nשלום ─ עולם"), ["           םלוע םולש"]);
+}
+
+#[test]
+fn a_block_partly_scrolled_out_keeps_its_side() {
+	// The first two rows settle it; the rest are English.
+	let mut cells = Cells20::new(
+		"שלום עולם טוב\r\nולהתראות\r\nrow three\r\nrow four\r\nrow five\r\nrow six",
+	);
+	assert_eq!(cells.sides(4), "RRRR", "the Hebrew rows are out of view");
+	cells.scroll(2);
+	assert_eq!(cells.sides(4), "RRRR");
+	cells.scroll(-1);
+	assert_eq!(cells.sides(4), "RRRR");
+}
+
+#[test]
+fn a_block_over_the_row_limit_stays_on_the_left_wherever_it_is_scrolled() {
+	let mut cells = Cells20::new(&"שלום abc\r\n".repeat(600));
+	assert_eq!(cells.sides(3), "LLL");
+	for delta in [250, 347] {
+		cells.scroll(delta);
+		assert_eq!(cells.sides(4), "LLLL", "{delta}");
+	}
 }

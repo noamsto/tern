@@ -9,7 +9,7 @@
 
 use xutf::is_emoji_presentation_base;
 
-use super::{Charset, Screen};
+use super::{Charset, Screen, has_rtl};
 use crate::{
 	cell::{Cell, Line, Multicell, Width},
 	parser::Osc,
@@ -39,6 +39,9 @@ impl Screen {
 		self.shell.command_drew |= !self.shell.command_hello;
 		let bytes = text.as_bytes();
 		self.writing_row(self.cursor.row);
+		if !ascii && !self.scroll.rtl {
+			self.scroll.rtl = has_rtl(text);
+		}
 		if ascii
 			&& let Some(&last) = bytes.last()
 			&& self.can_draw_ascii()
