@@ -26,6 +26,9 @@ pub(super) struct Frozen {
 	marker:         Option<Marker>,
 	/// The marker's version.
 	marker_version: u64,
+	/// Whether the alternate screen was the active one, which has no history
+	/// above it.
+	alternate:      bool,
 }
 
 /// What a held synchronized update draws: the grid's rows and the cursor,
@@ -138,6 +141,7 @@ impl Screen {
 			selection: self.selection.range(),
 			marker: self.scroll.marker.clone(),
 			marker_version: self.scroll.marker_version,
+			alternate: self.alt_screen(),
 		});
 	}
 
@@ -160,7 +164,10 @@ impl Shown<'_> {
 	/// The line at range row `row` of what shows. Rows above a held frame are
 	/// the screen's history; the alternate screen has none above its top.
 	pub(super) fn line(&self, row: i64) -> Option<&Line> {
-		if row < 0 && self.screen.alt_screen() {
+		let alternate = self
+			.frozen
+			.map_or_else(|| self.screen.alt_screen(), |frozen| frozen.alternate);
+		if row < 0 && alternate {
 			return None;
 		}
 		let Some(frozen) = self.frozen else {

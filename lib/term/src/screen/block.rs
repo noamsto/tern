@@ -6,9 +6,10 @@ use std::ops::Range;
 use super::Shown;
 use crate::cell::Prompt;
 
-/// The most rows a block's text is taken from, so a huge wrapped line is not
-/// collected whole.
-const TEXT_REACH: i64 = 500;
+/// The longest logical line, in rows, that is weighed. A longer one gets no
+/// text and no prompt, so it stays left to right, and no draw walks (and
+/// unpacks) a whole scrollback for it.
+const LINE_REACH: i64 = 500;
 
 /// How many rows above a block its prompt's mark is looked for: more than a
 /// command anyone types takes.
@@ -17,12 +18,13 @@ const PROMPT_REACH: i64 = 500;
 /// A logical line: a row and the rows it soft-wraps onto.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
-	/// Its range rows.
+	/// Its range rows: only some of them for a line too long to weigh.
 	pub rows:         Range<i64>,
-	/// The text of each of its first rows; a wrapped one runs on into the next.
+	/// Each row's text; a wrapped one runs on into the next.
 	pub text:         Vec<String>,
 	/// Whether it holds a shell's prompt or the command typed at it, going by
-	/// the `OSC 133` marks.
+	/// the `OSC 133` marks. Output whose `C` mark is missing (never sent, or
+	/// gone with its row) counts too.
 	pub prompt_input: bool,
 }
 
@@ -32,14 +34,17 @@ impl Shown<'_> {
 	pub fn block_at_range(&self, row: i64) -> Block {
 		let wraps = |row| self.line(row).is_some_and(|line| line.wrapped);
 		let mut start = row;
-		while wraps(start - 1) {
+		while row - start < LINE_REACH && wraps(start - 1) {
 			start -= 1;
 		}
 		let mut end = row + 1;
-		while wraps(end - 1) && self.line(end).is_some() {
+		while end - start <= LINE_REACH && wraps(end - 1) && self.line(end).is_some() {
 			end += 1;
 		}
-		let text = (start..end.min(start + TEXT_REACH))
+		if end - start > LINE_REACH {
+			return Block { rows: start..end, text: Vec::new(), prompt_input: false };
+		}
+		let text = (start..end)
 			.filter_map(|row| self.line(row))
 			.map(|line| {
 				let mut text = String::new();
@@ -76,14 +81,18 @@ mod tests {
 	use crate::Screen;
 
 	#[test]
-	fn every_row_of_a_huge_wrapped_line_gets_the_same_answer() {
+	fn a_line_too_long_to_weigh_is_not_walked_whole() {
 		let mut screen = Screen::new(2, 4);
-		screen.feed(format!("\x1b]133;A\x07{}", "a".repeat(1200)).as_bytes());
-		let shown = screen.shown();
-		let last = shown.block_at_range(3);
-		assert_eq!(last.rows, -596..4);
-		assert_eq!(last.text.len(), 500);
-		assert!(last.prompt_input);
-		assert_eq!(shown.block_at_range(-596), last);
+		screen.feed(format!("\x1b]133;A\x07{}", "a".repeat(1000)).as_bytes());
+		let block = screen.shown().block_at_range(3);
+		assert_eq!((block.rows, block.text.len(), block.prompt_input), (-496..4, 500, true));
+		// One row more: every row of it gets no text and no prompt.
+		screen.feed(b"a");
+		for row in [3, -497] {
+			let block = screen.shown().block_at_range(row);
+			assert!(block.rows.contains(&row), "{row}: {:?}", block.rows);
+			assert!(block.rows.end - block.rows.start <= 501, "{:?}", block.rows);
+			assert_eq!((block.text.len(), block.prompt_input), (0, false), "row {row}");
+		}
 	}
 }

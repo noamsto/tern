@@ -49,7 +49,9 @@ struct Cell {
 /// applies and the cursor, pointer and selection read back from each row's
 /// [`Order`]. A prompt and its input are left to right. Other text takes the
 /// direction of most of its words, a word (a run between spaces) having that
-/// of its first strong character; a tie goes to the first such word.
+/// of its first strong character; a tie goes to the first such word. The
+/// invisible direction marks don't count: text nobody sees would turn a line
+/// round.
 pub fn base_level(block: &Block) -> Level {
 	if block.prompt_input {
 		return Level::ltr();
@@ -58,6 +60,7 @@ pub fn base_level(block: &Block) -> Level {
 	let mut first = None;
 	let mut counted = false;
 	let chars = block.text.iter().flat_map(|row| row.chars());
+	let chars = chars.filter(|&c| !matches!(c, '\u{200e}' | '\u{200f}'));
 	for class in chars.map(|c| bidi_class(without_control(c))) {
 		let level = match class {
 			BidiClass::WS | BidiClass::B | BidiClass::S => {
@@ -398,6 +401,9 @@ mod tests {
 		assert_eq!(level(&["abc abc של", "ום שלום"]), Level::ltr());
 		// An invisible isolate hides no word from the count.
 		assert_eq!(level(&["a \u{2067}שלום שלום\u{2069}"]), Level::rtl());
+		// Marks nobody sees add no words.
+		assert_eq!(level(&["ls ש \u{200f} \u{200f}"]), Level::ltr());
+		assert_eq!(level(&["שלום ls \u{200e} \u{200e}"]), Level::rtl());
 	}
 
 	#[test]

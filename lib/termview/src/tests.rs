@@ -1982,4 +1982,18 @@ fn a_held_update_keeps_its_prompt_on_the_left() {
 	let mut cells = Cells20::new(&format!("{PROMPT}שלום"));
 	cells.feed("\x1b[?2026h\x1b[H\x1b[2Jxx");
 	assert_eq!(cells.row(0).0, "$ םולש");
+	// A held alternate screen stays clear of the main screen's prompts once
+	// the live one is back on it.
+	let mut cells = Cells20::new(&format!("{PROMPT}\r\n\r\n\r\n\r\n\x1b[?1049h\x1b[Hשלום"));
+	cells.feed("\x1b[?2026h\x1b[?1049l");
+	assert_eq!(cells.row(0).0, "                םולש");
+}
+
+#[test]
+fn a_line_too_long_to_weigh_stays_on_the_left() {
+	let mut cells = Cells20::new(&"אבג ".repeat(2500));
+	assert_eq!(cells.row(3).0, " גבא גבא גבא גבא גבא");
+	cells.feed("א");
+	assert_eq!(cells.row(2).0, "גבא גבא גבא גבא גבא ");
+	assert_eq!(cells.row(3).0, "א");
 }
