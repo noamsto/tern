@@ -1658,10 +1658,15 @@ fn conpty_multi_row_block_spans_scrollback_and_keeps_tail_visible() {
 				assert!(!grid.drawn.ranges.contains(&hidden));
 			}
 			// Right-to-left text under the hidden rows is reordered, and the
-			// pointer mapped, as on any row.
+			// pointer mapped, as on any row: in place on the prompt, and by
+			// its words in a command's output.
 			term.screen_mut().feed("\r\x1b[Kשלום".as_bytes());
 			grid.draw(ui, term);
 			let row = u16::try_from(bottom_row).expect("on the live screen");
+			assert_eq!(grid.logical_col(ui, row, 3), 0);
+			// The same row, marked as output instead.
+			term.screen_mut().feed(b"\r\x1b]133;C\x07");
+			grid.draw(ui, term);
 			assert_eq!(grid.logical_col(ui, row, 79), 0);
 		})
 		.expect("mounted");
@@ -1895,4 +1900,86 @@ fn rows_stay_reordered_while_an_echo_is_guessed() {
 		assert!(grid.typing.predict.pending());
 	});
 	assert_eq!(cells.row(0).0, "                םולש");
+}
+
+/// A `$ ` prompt with its shell-integration marks.
+const PROMPT: &str = "\x1b]133;A\x07$ \x1b]133;B\x07";
+
+#[test]
+fn a_prompt_row_stays_on_the_left() {
+	let mut marked = Cells20::new("\x1b]133;A\x07\x1b]133;B\x07שלום");
+	assert_eq!(marked.row(0).0, "םולש");
+	let mut unmarked = Cells20::new("שלום");
+	assert_eq!(unmarked.row(0).0, "                םולש");
+	let mut marked = Cells20::new(&format!("{PROMPT}שלום עולם"));
+	assert_eq!(marked.row(0).0, "$ םלוע םולש");
+	let mut unmarked = Cells20::new("$ שלום עולם");
+	assert_eq!(unmarked.row(0).0, "         םלוע םולש $");
+}
+
+#[test]
+fn most_of_a_rows_words_decide_its_direction() {
+	let mut cells = Cells20::new("שלום is a word\r\ngit הוא כלי טוב\r\nabc שלום\r\nשלום abc");
+	assert_eq!(cells.row(0).0, "םולש is a word", "English opening with a Hebrew word");
+	assert_eq!(cells.row(1).0, "     בוט ילכ אוה git", "Hebrew opening with an English word");
+	assert_eq!(cells.row(2).0, "abc םולש", "a tie goes to the first word");
+	assert_eq!(cells.row(3).0, "            abc םולש");
+}
+
+#[test]
+fn a_wrapped_lines_rows_share_the_direction_of_all_its_words() {
+	// The second row alone is a tie that its first word, `abc`, wins.
+	let mut cells = Cells20::new("שלום עולם טוב מאוד  abc ש");
+	assert_eq!(cells.row(1).0, "               ש abc");
+	// Typing on the second row turns the first, which doesn't change.
+	let mut cells = Cells20::new("abc שלום def ghi    עוד");
+	assert_eq!(cells.row(0).0, "abc םולש def ghi    ");
+	cells.feed(" ועוד מילים");
+	assert_eq!(cells.row(0).0, "    def ghi םולש abc");
+}
+
+#[test]
+fn the_cursor_and_selection_follow_a_left_based_row() {
+	let mut cells = Cells20::new(&format!("\x1b[6 q{PROMPT}שלום"));
+	assert_eq!(cells.row(0).0, "$ םולש");
+	assert_eq!(cells.cursor(), (Some((0, 6)), Some(48.0)), "after the last letter");
+	cells.feed("\x1b[1;3H");
+	assert_eq!(cells.cursor(), (Some((0, 5)), Some(46.0)), "on the first letter");
+	assert_eq!(cells.drag((0, 5), (0, 2)).as_deref(), Some("שלום"));
+	assert_eq!(cells.row(0).1, [2, 3, 4, 5]);
+}
+
+#[test]
+fn every_row_of_a_command_stays_on_the_left_and_its_output_does_not() {
+	let mut cells = Cells20::new("\x1b]133;A\x07> echo \\\r\nשלום שלום");
+	assert_eq!(cells.row(1).0, "םולש םולש", "an unmarked second line");
+	cells.feed("\r\n\x1b]133;C\x07שלום עולם");
+	assert_eq!(cells.row(2).0, "           םלוע םולש");
+	cells.feed("\x1b]133;D;0\x07");
+	assert_eq!(
+		(cells.row(1).0.as_str(), cells.row(2).0.as_str()),
+		("םולש םולש", "           םלוע םולש")
+	);
+}
+
+#[test]
+fn a_nested_shells_prompt_stays_on_the_left() {
+	let cells = &mut Cells20::new(&format!("{PROMPT}ssh host\r\n\x1b]133;C\x07{PROMPT}שלום"));
+	assert_eq!(cells.row(1).0, "$ םולש");
+}
+
+#[test]
+fn a_command_whose_prompt_scrolled_away_stays_on_the_left() {
+	let mut cells = Cells20::new(&format!("{PROMPT}a\r\nb\r\nc\r\nd\r\nשלום"));
+	assert_eq!(cells.row(3).0, "םולש");
+	// The alternate screen is not below the main screen's prompts.
+	cells.feed("\x1b[?1049h\x1b[Hשלום");
+	assert_eq!(cells.row(0).0, "                םולש");
+}
+
+#[test]
+fn a_held_update_keeps_its_prompt_on_the_left() {
+	let mut cells = Cells20::new(&format!("{PROMPT}שלום"));
+	cells.feed("\x1b[?2026h\x1b[H\x1b[2Jxx");
+	assert_eq!(cells.row(0).0, "$ םולש");
 }

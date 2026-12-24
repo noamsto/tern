@@ -9,6 +9,7 @@
 
 mod ahead;
 mod bar;
+mod block;
 mod colors;
 mod csi;
 mod dcs;
@@ -47,6 +48,7 @@ use std::{
 use stencil_color::Rgb8;
 
 pub use self::{
+	block::Block,
 	dcs::TmuxControl,
 	elide::MarkerClick,
 	export::{Capture, CaptureFormat},

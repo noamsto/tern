@@ -157,6 +157,23 @@ pub struct Shown<'a> {
 }
 
 impl Shown<'_> {
+	/// The line at range row `row` of what shows. Rows above a held frame are
+	/// the screen's history; the alternate screen has none above its top.
+	pub(super) fn line(&self, row: i64) -> Option<&Line> {
+		if row < 0 && self.screen.alt_screen() {
+			return None;
+		}
+		let Some(frozen) = self.frozen else {
+			return self.screen.line_at_range(row);
+		};
+		match usize::try_from(row) {
+			Ok(row) => frozen.frame.lines.get(row),
+			Err(_) => self
+				.screen
+				.line_at_abs(frozen.first.checked_add_signed(row)?),
+		}
+	}
+
 	/// [`Screen::version`] of what shows: equal values read equal runs.
 	#[must_use]
 	pub const fn version(&self) -> u64 {

@@ -2,18 +2,19 @@
 //! in logical order (the order they are read and typed in), put in visual
 //! order for painting (UAX #9), with the map between the two.
 //!
-//! Each row is a paragraph of its own whose direction is its first strong
-//! character's, so a row that starts in Hebrew sits at the grid's right edge.
+//! Each row is ordered on its own, in the direction of its block ([`Block`]:
+//! a logical line). A shell's prompt and input are left to right; elsewhere
+//! most words decide, so a mostly Hebrew line sits at the grid's right edge.
 //! Whole cells move: a character keeps its marks and a wide one both its
 //! columns. Only a row with a right-to-left letter has an [`Order`]; every
-//! other row costs a look at its bytes.
+//! other row costs a look at its bytes and stays as printed.
 
-use std::ops::Range;
+use std::{cmp::Ordering, ops::Range};
 
 use stencil_kit::caret::CaretShape;
-use stencil_term::{PLACEHOLDER_CHAR, Run};
+use stencil_term::{Block, PLACEHOLDER_CHAR, Run, Shown};
 use stencil_ui::gfx;
-use unicode_bidi::{BidiInfo, Level};
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
 use crate::{
 	THIN,
@@ -44,17 +45,77 @@ struct Cell {
 	cols: u16,
 }
 
+/// The direction `block`'s rows are laid out in: the one rule, which painting
+/// applies and the cursor, pointer and selection read back from each row's
+/// [`Order`]. A prompt and its input are left to right. Other text takes the
+/// direction of most of its words, a word (a run between spaces) having that
+/// of its first strong character; a tie goes to the first such word.
+pub fn base_level(block: &Block) -> Level {
+	if block.prompt_input {
+		return Level::ltr();
+	}
+	let (mut ltr, mut rtl) = (0_usize, 0_usize);
+	let mut first = None;
+	let mut counted = false;
+	let chars = block.text.iter().flat_map(|row| row.chars());
+	for class in chars.map(|c| bidi_class(without_control(c))) {
+		let level = match class {
+			BidiClass::WS | BidiClass::B | BidiClass::S => {
+				counted = false;
+				continue;
+			},
+			BidiClass::L if !counted => {
+				ltr += 1;
+				Level::ltr()
+			},
+			BidiClass::R | BidiClass::AL if !counted => {
+				rtl += 1;
+				Level::rtl()
+			},
+			_ => continue,
+		};
+		counted = true;
+		first.get_or_insert(level);
+	}
+	match rtl.cmp(&ltr) {
+		Ordering::Greater => Level::rtl(),
+		Ordering::Less => Level::ltr(),
+		Ordering::Equal => first.unwrap_or_else(Level::ltr),
+	}
+}
+
+/// The directions one draw asks for, each block's decided once.
+#[derive(Default)]
+pub struct Bases(Option<(Range<i64>, Level)>);
+
+impl Bases {
+	/// The direction of range row `row` of what shows.
+	pub fn at(&mut self, shown: Shown<'_>, row: i64) -> Level {
+		if let Some((rows, level)) = &self.0
+			&& rows.contains(&row)
+		{
+			return *level;
+		}
+		let block = shown.block_at_range(row);
+		let level = base_level(&block);
+		self.0 = Some((block.rows, level));
+		level
+	}
+}
+
 impl Order {
 	/// The visual order of a row `cols` columns wide showing `runs`, and the
 	/// runs to paint for it; `None` when the row shows as it is. A row with
 	/// an OSC 66 block or an image placeholder does too: those are pinned to
-	/// their columns.
-	pub fn of(runs: &[Run], cols: u16) -> Option<(Self, Vec<Run>)> {
+	/// their columns. `base` gives the row's direction, and is asked only for
+	/// a row with a right-to-left letter.
+	pub fn of(runs: &[Run], cols: u16, base: impl FnOnce() -> Level) -> Option<(Self, Vec<Run>)> {
 		if !runs.iter().any(|run| has_rtl(&run.text)) {
 			return None;
 		}
+		let base = base();
 		let (cells, text) = cells(runs, cols)?;
-		let info = BidiInfo::new(&text, None);
+		let info = BidiInfo::new(&text, Some(base));
 		let [para] = info.paragraphs.as_slice() else {
 			return None;
 		};
@@ -280,7 +341,8 @@ mod tests {
 	fn order(input: &str, cols: u16) -> Option<(Order, Vec<String>)> {
 		let mut screen = Screen::new(cols, 1);
 		screen.feed(input.as_bytes());
-		let (order, runs) = Order::of(&screen.runs(0), cols)?;
+		let base = || base_level(&screen.shown().block_at_range(0));
+		let (order, runs) = Order::of(&screen.runs(0), cols, base)?;
 		let mut shown = vec![" ".to_owned(); usize::from(cols)];
 		for run in &runs {
 			let width = usize::from(char_cols(run).expect("one width"));
@@ -312,10 +374,30 @@ mod tests {
 	}
 
 	#[test]
-	fn the_first_strong_character_decides_a_mixed_rows_direction() {
+	fn most_words_decide_a_mixed_rows_direction() {
 		assert_eq!(shown("abc שלום def"), "abc םולש def        ");
-		assert_eq!(shown("שלום abc def"), "        abc def םולש");
+		assert_eq!(shown("שלום abc def"), "םולש abc def        ");
+		assert_eq!(shown("abc שלום עולם"), "       םלוע םולש abc");
 		assert_eq!(shown("$ שלום"), "              םולש $");
+	}
+
+	#[test]
+	fn words_vote_by_their_first_strong_character() {
+		let level = |rows: &[&str]| {
+			base_level(&Block {
+				rows:         0..rows.len() as i64,
+				text:         rows.iter().map(|&row| row.to_owned()).collect(),
+				prompt_input: false,
+			})
+		};
+		for none in ["", "12 + (3)", "١٢ + ٣"] {
+			assert_eq!(level(&[none]), Level::ltr(), "{none:?}");
+		}
+		assert_eq!(level(&["12 (שלום) עולם abc"]), Level::rtl());
+		// The wrap splits no word: two against two, and `abc` came first.
+		assert_eq!(level(&["abc abc של", "ום שלום"]), Level::ltr());
+		// An invisible isolate hides no word from the count.
+		assert_eq!(level(&["a \u{2067}שלום שלום\u{2069}"]), Level::rtl());
 	}
 
 	#[test]
@@ -353,7 +435,7 @@ mod tests {
 		let mut screen = Screen::new(8, 1);
 		screen.feed("a\x1b[31mשל\x1b[mום".as_bytes());
 		screen.select((0, 2), (0, 3));
-		let (_, runs) = Order::of(&screen.runs(0), 8).expect("reordered");
+		let (_, runs) = Order::of(&screen.runs(0), 8, Level::ltr).expect("reordered");
 		let red = stencil_term::Color::Indexed(1);
 		let runs: Vec<_> = runs
 			.iter()
@@ -390,7 +472,7 @@ mod tests {
 		let mut runs = screen.runs(0);
 		runs.truncate(1);
 		runs.push(Run { text: String::new(), clusters: vec![0], col: 1, cols: 1, ..runs[0].clone() });
-		assert_eq!(Order::of(&runs, 2), None);
+		assert_eq!(Order::of(&runs, 2, Level::ltr), None);
 	}
 
 	#[test]

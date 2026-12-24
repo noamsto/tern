@@ -95,7 +95,7 @@ pub use self::{
 		DeferredInput, Inbox, Link, SYNC_TIMEOUT, ScreenSummary, Sight, SurfaceClock, Tee, Terminal,
 	},
 	screen::{
-		Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,
+		Block, Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,
 		ExtraCursorColor, HistoryParts, MAX_MARK_GROUP, Marker, MarkerClick, Run, Screen,
 		SearchSnapshot, SelectionMode, Shown, TmuxControl, join_history, split_history,
 	},

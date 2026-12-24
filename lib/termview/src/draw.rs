@@ -231,6 +231,7 @@ impl Grid {
 		// guesses drawn over the live screen are no part of its state.
 		let stamped = offset != 0 || !self.typing.predict.pending();
 		let bidi = drawn.bidi().then(|| screen.cols());
+		let mut bases = bidi::Bases::default();
 		let mut tops = Vec::with_capacity(n);
 		let mut bars = Vec::new();
 		// Styled and shaped bars: (top, runs, a shaped bar's plates).
@@ -303,6 +304,7 @@ impl Grid {
 								bidi,
 							},
 							stamped,
+							|| bases.at(drawn, range),
 							runs,
 						)
 					} else {
@@ -334,6 +336,7 @@ impl Grid {
 						row.set_from(
 							Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v), bidi },
 							stamped,
+							|| bases.at(drawn, range),
 							runs,
 						)
 					} else {

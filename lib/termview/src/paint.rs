@@ -39,6 +39,7 @@ use stencil_ui::{
 		self, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextStyle, WhiteSpace,
 	},
 };
+use unicode_bidi::Level;
 
 use crate::{
 	Metrics, bidi, blocks, boxdraw, branch,
@@ -434,6 +435,9 @@ pub struct Row {
 	/// How its columns are reordered for right-to-left text (`None`: shown as
 	/// the screen holds them).
 	order:    Option<bidi::Order>,
+	/// The direction [`Row::set_from`] asked for (`None`: the row holds no
+	/// right-to-left text, or is not reordered).
+	base:     Option<Level>,
 	/// Where [`Row::set_from`] read the runs (`None`: set otherwise).
 	source:   Option<Source>,
 	/// The runs shaped at the current metrics (one per run).
@@ -468,6 +472,7 @@ impl Row {
 		self.plates = Plates::default();
 		self.runs = Some(Vec::new());
 		self.order = None;
+		self.base = None;
 		self.shaped = None;
 		true
 	}
@@ -475,24 +480,32 @@ impl Row {
 	/// Shows the runs `read` returns for `source`, in the order it asks for;
 	/// false when they are unchanged. `stamped`: `read` returns what the
 	/// screen holds at `source` and nothing else, so it is called only when
-	/// `source` is not where the runs shown were read.
+	/// `source` is not where the runs shown were read, or `base`, the
+	/// direction of a row with right-to-left text, has changed: other rows of
+	/// its block decide it too.
 	pub fn set_from(
 		&mut self,
 		source: Source,
 		stamped: bool,
+		mut base: impl FnMut() -> Level,
 		read: impl FnOnce() -> Vec<Run>,
 	) -> bool {
-		if stamped && self.source == Some(source) {
+		if stamped && self.source == Some(source) && self.base.is_none_or(|was| was == base()) {
 			return false;
 		}
 		let runs = read();
-		let (order, runs) = match source.bidi.and_then(|cols| bidi::Order::of(&runs, cols)) {
+		let mut asked = None;
+		let ordered = source
+			.bidi
+			.and_then(|cols| bidi::Order::of(&runs, cols, || *asked.insert(base())));
+		let (order, runs) = match ordered {
 			Some((order, shown)) => (Some(order), shown),
 			None => (None, runs),
 		};
 		let reordered = self.order != order;
 		let changed = self.set(runs);
 		self.order = order;
+		self.base = asked;
 		self.source = stamped.then_some(source);
 		changed | reordered
 	}
@@ -535,6 +548,7 @@ impl Row {
 	fn set_runs(&mut self, mut runs: Vec<Run>) -> bool {
 		self.source = None;
 		self.order = None;
+		self.base = None;
 		for run in &mut runs {
 			if run.text.contains(PLACEHOLDER_CHAR) {
 				blank_placeholders(run);
@@ -1581,7 +1595,9 @@ mod tests {
 		frame.rows.resize_with(4, Row::default);
 		// Absolute lines 10..14: row r shows abs r + 10, stamp abs + 10.
 		for (r, row) in (10..).zip(&mut frame.rows) {
-			row.set_from(Source { stamp: r + 10, abs: r, bidi: None }, true, || runs(&r.to_string()));
+			row.set_from(Source { stamp: r + 10, abs: r, bidi: None }, true, Level::ltr, || {
+				runs(&r.to_string())
+			});
 		}
 		// Mismatched stamps at the top move nothing.
 		assert!(!frame.align(11, |_| 999));
@@ -1596,10 +1612,11 @@ mod tests {
 		// The rows shifted up keep their cached runs; only the bottom is read.
 		for (r, row) in (11..).zip(&mut frame.rows) {
 			let kept = r < 14;
-			let read = row.set_from(Source { stamp: r + 10, abs: r, bidi: None }, true, || {
-				assert!(!kept, "abs line {r} is read again");
-				runs(&r.to_string())
-			});
+			let read =
+				row.set_from(Source { stamp: r + 10, abs: r, bidi: None }, true, Level::ltr, || {
+					assert!(!kept, "abs line {r} is read again");
+					runs(&r.to_string())
+				});
 			assert_eq!(read, !kept);
 		}
 		// Back where it was: the rows move down again.
