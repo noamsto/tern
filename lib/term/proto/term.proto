@@ -159,6 +159,9 @@ message Modes {
   // ?9001, win32-input-mode: a Windows `ConPTY` runs between the program
   // and the screen.
   bool win32_input = 23;
+  // BDSM reset (`CSI 8 l`): the program puts right-to-left text in visual
+  // order itself.
+  bool bidi_explicit = 24;
 }
 
 // A screen without its scrollback (`Screen::save`).
@@ -301,6 +304,8 @@ message HeldFrame {
   // Whether `cursor_shape` was set explicitly (DECSCUSR).
   bool cursor_shape_set = 7;
   bool cursor_blink = 8;
+  // `Modes.bidi_explicit` as the update began.
+  bool bidi_explicit = 9;
 }
 
 // Which part of a CSI sequence a `ParserState` is accumulating.

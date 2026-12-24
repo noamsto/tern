@@ -26,6 +26,9 @@ pub(super) struct Frozen {
 	marker:         Option<Marker>,
 	/// The marker's version.
 	marker_version: u64,
+	/// Whether the alternate screen was the active one, which has no history
+	/// above it.
+	alternate:      bool,
 }
 
 /// What a held synchronized update draws: the grid's rows and the cursor,
@@ -44,6 +47,8 @@ pub(super) struct Frame {
 	pub(super) shape_set:   bool,
 	/// [`Screen::cursor_blink`].
 	pub(super) blink:       bool,
+	/// BDSM: the rows show in reading order ([`Screen::bidi`]).
+	pub(super) bidi:        bool,
 }
 
 impl Screen {
@@ -122,6 +127,7 @@ impl Screen {
 			shape:       self.look.cursor_shape,
 			shape_set:   self.look.cursor_shape_set,
 			blink:       self.modes.cursor_blink,
+			bidi:        self.modes.bidi,
 		});
 	}
 
@@ -135,6 +141,7 @@ impl Screen {
 			selection: self.selection.range(),
 			marker: self.scroll.marker.clone(),
 			marker_version: self.scroll.marker_version,
+			alternate: self.alt_screen(),
 		});
 	}
 
@@ -154,6 +161,26 @@ pub struct Shown<'a> {
 }
 
 impl Shown<'_> {
+	/// The line at range row `row` of what shows. Rows above a held frame are
+	/// the screen's history; the alternate screen has none above its top.
+	pub(super) fn line(&self, row: i64) -> Option<&Line> {
+		let alternate = self
+			.frozen
+			.map_or_else(|| self.screen.alt_screen(), |frozen| frozen.alternate);
+		if row < 0 && alternate {
+			return None;
+		}
+		let Some(frozen) = self.frozen else {
+			return self.screen.line_at_range(row);
+		};
+		match usize::try_from(row) {
+			Ok(row) => frozen.frame.lines.get(row),
+			Err(_) => self
+				.screen
+				.line_at_abs(frozen.first.checked_add_signed(row)?),
+		}
+	}
+
 	/// [`Screen::version`] of what shows: equal values read equal runs.
 	#[must_use]
 	pub const fn version(&self) -> u64 {
@@ -336,6 +363,15 @@ impl Shown<'_> {
 			None => self.screen.cursor_blink(),
 		}
 	}
+
+	/// [`Screen::bidi`] of what shows.
+	#[must_use]
+	pub const fn bidi(&self) -> bool {
+		match self.frozen {
+			Some(frozen) => frozen.frame.bidi && !self.screen.surface_env().no_bidi,
+			None => self.screen.bidi(),
+		}
+	}
 }
 
 #[cfg(test)]
@@ -364,6 +400,19 @@ mod tests {
 		assert_eq!(text(s.shown(), 0), "two");
 		s.feed(b"\x1bP=2s\x1b\\");
 		assert_eq!(text(s.shown(), 0), "ten");
+	}
+
+	#[test]
+	fn a_held_update_keeps_the_bidi_mode_it_began_in() {
+		for (before, after, held) in [("l", "h", false), ("h", "l", true)] {
+			let mut s = Screen::new(10, 3);
+			s.feed(format!("\x1b[8{before}one\x1b[?2026h\x1b[8{after}").as_bytes());
+			assert_eq!((s.shown().bidi(), s.bidi()), (held, !held));
+			let copy = Screen::restore(&s.save(), crate::Config::default()).expect("restores");
+			assert_eq!((copy.shown().bidi(), copy.bidi()), (held, !held), "in a snapshot");
+			s.feed(b"\x1b[?2026l");
+			assert_eq!(s.shown().bidi(), !held);
+		}
 	}
 
 	#[test]

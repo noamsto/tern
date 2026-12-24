@@ -45,6 +45,66 @@ impl Grid {
 			.and_then(|i| u16::try_from(i).ok())
 	}
 
+	/// The visual (column, columns) covering `cols` logical columns from
+	/// `col` in drawn slot `slot`.
+	fn bounds(&self, doc: &Document, slot: u16, col: u16, cols: u16) -> (u16, u16) {
+		let cells = doc.painted::<Cells>(self.drawn.rows_el);
+		let row = cells
+			.as_ref()
+			.and_then(|cells| cells.frame.rows.get(usize::from(slot)));
+		let mut spans = bidi::spans(row.and_then(Row::order), col, cols);
+		let (from, first) = spans.next().unwrap_or((col, cols));
+		let end = spans.last().map_or(from + first, |(at, n)| at + n);
+		(from, end - from)
+	}
+
+	/// `read` of the order range row `range` is drawn in (`None`: as printed,
+	/// or not drawn).
+	fn with_order<R>(
+		&self,
+		doc: &Document,
+		range: i64,
+		read: impl FnOnce(Option<&bidi::Order>) -> R,
+	) -> R {
+		let slot = if self.drawn.ranges.is_empty() {
+			u16::try_from(range + self.drawn.offset).ok()
+		} else {
+			self.slot_of(range)
+		};
+		let cells = doc.painted::<Cells>(self.drawn.rows_el);
+		let row = cells
+			.as_ref()
+			.zip(slot)
+			.and_then(|(cells, slot)| cells.frame.rows.get(usize::from(slot)));
+		read(row.and_then(Row::order))
+	}
+
+	/// The logical column of range row `range` drawn at visual column `col`;
+	/// `col` itself on a row not drawn.
+	pub(super) fn logical(&self, doc: &Document, range: i64, col: u16) -> u16 {
+		self.with_order(doc, range, |order| bidi::logical(order, col))
+	}
+
+	/// The column the screen holds the cell at, of the one drawn at column
+	/// `col` of visible row `row`: another one where right-to-left text is
+	/// reordered. [`Grid::cell_rect`] takes drawn columns.
+	pub fn logical_col(&self, ui: &Document, row: u16, col: u16) -> u16 {
+		self.logical(ui, i64::from(row) - self.drawn.offset, col)
+	}
+
+	/// The viewport rectangles where the last draw shows the `cols` cells the
+	/// screen holds from column `col` of visible row `row`, left to right:
+	/// more than one where right-to-left text splits them.
+	pub fn text_rects(&self, ui: &Document, row: u16, col: u16, cols: u16) -> Vec<gfx::Rect> {
+		let range = i64::from(row) - self.drawn.offset;
+		let spans: Vec<_> =
+			self.with_order(ui, range, |order| bidi::spans(order, col, cols).collect());
+		spans
+			.into_iter()
+			.filter_map(|(col, cols)| self.cell_rect(ui, row, col, cols))
+			.collect()
+	}
+
 	/// Marks the cells and every mirror for repaint.
 	pub(super) fn repaint(&self, ui: &mut Document) {
 		ui.mark_paint(self.drawn.rows_el);
@@ -170,6 +230,8 @@ impl Grid {
 		// are kept (moved along as the view scrolls), not read again; echo
 		// guesses drawn over the live screen are no part of its state.
 		let stamped = offset != 0 || !self.typing.predict.pending();
+		let bidi = drawn.bidi().then(|| screen.cols());
+		let mut bases = bidi::Bases::default();
 		let mut tops = Vec::with_capacity(n);
 		let mut bars = Vec::new();
 		// Styled and shaped bars: (top, runs, a shaped bar's plates).
@@ -234,18 +296,19 @@ impl Grid {
 							None => runs,
 						}
 					};
-					changed |= if !shown {
-						row.clear()
-					} else if stamped {
+					changed |= if shown {
 						row.set_from(
 							Source {
 								stamp: drawn.row_stamp_at_range(range),
-								abs:   drawn.abs_row_at_range(range),
+								abs: drawn.abs_row_at_range(range),
+								bidi,
 							},
+							stamped,
+							|| bases.at(drawn, range),
 							runs,
 						)
 					} else {
-						row.set(runs())
+						row.clear()
 					};
 					push_bar(range, bar, &mut styled, &mut bars);
 				}
@@ -269,12 +332,15 @@ impl Grid {
 							None => runs,
 						}
 					};
-					changed |= if !shown {
-						row.clear()
-					} else if stamped {
-						row.set_from(Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v) }, runs)
+					changed |= if shown {
+						row.set_from(
+							Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v), bidi },
+							stamped,
+							|| bases.at(drawn, range),
+							runs,
+						)
 					} else {
-						row.set(runs())
+						row.clear()
 					};
 					push_bar(range, bar, &mut styled, &mut bars);
 				}
@@ -329,6 +395,13 @@ impl Grid {
 		} else {
 			guessed.or_else(|| drawn.cursor())
 		};
+		// The screen's columns are logical; what follows places things at the
+		// visual ones.
+		let shown_at = |rows: &[Row], (r, c): (u16, u16)| {
+			let row = rows.get(usize::from(r));
+			(r, bidi::visual(row.and_then(Row::order), c))
+		};
+		let cursor_cell_slot = cursor_cell_slot.map(|at| shown_at(&frame.rows, at));
 		let composition = compose::marked(&held, self.typing.preedit.as_ref())
 			.filter(|_| self.editor.placement.at.is_none())
 			.and_then(|p| {
@@ -367,6 +440,7 @@ impl Grid {
 			changed = true;
 		}
 		text.note(n, cursor, changed);
+		let cursor = cursor.map(|at| shown_at(&frame.rows, at));
 		// What the program asks for (shells' integration: a bar at every
 		// prompt) against the host's pick.
 		let program = drawn
@@ -399,7 +473,8 @@ impl Grid {
 						.shape_for(Some(CaretShape::Underline), own),
 					_ => own,
 				};
-				Some((row, c.col, shape))
+				let (row, col) = shown_at(&frame.rows, (row, c.col));
+				Some((row, col, shape))
 			})
 			.collect::<Vec<_>>();
 		let colors = screen.extra_cursor_colors();
@@ -442,6 +517,12 @@ impl Grid {
 		let y = at
 			.and_then(|(r, _)| frame.tops.get(usize::from(r)).copied())
 			.unwrap_or(0.0);
+		// A composition is laid out left to right.
+		let rtl = composed.is_none()
+			&& at.is_some_and(|(r, c)| {
+				let row = frame.rows.get(usize::from(r));
+				bidi::rtl(row.and_then(Row::order), c)
+			});
 		drop(cells);
 		if changed {
 			self.repaint(ui);
@@ -460,13 +541,13 @@ impl Grid {
 		} else {
 			(own, cols.max(1))
 		};
-		let caret = Caret { at, ch, cols, shape, y: y.to_bits(), field, lock };
+		let caret = Caret { at, ch, cols, rtl, shape, y: y.to_bits(), field, lock };
 		let moved = self.cursor.caret.as_ref() != Some(&caret);
 		if moved {
 			self.cursor.epoch = ui.now;
 			if let Some((_, c)) = caret.at {
 				let cell = gfx::Rect::new(f32::from(c) * m.w, y, f32::from(caret.cols) * m.w, m.h);
-				let to = caret.shape.of(cell, THIN);
+				let to = bidi::caret(caret.shape, cell, caret.rtl);
 				match &self.cursor.seen {
 					// The same cell (or the character under it changed): the
 					// content scrolled under the cursor, or it showed again where
@@ -474,7 +555,8 @@ impl Grid {
 					Some(seen)
 						if seen.at == caret.at
 							&& seen.shape == caret.shape
-							&& seen.cols == caret.cols =>
+							&& seen.cols == caret.cols
+							&& seen.rtl == caret.rtl =>
 					{
 						self.cursor.travel.shift(y - f32::from_bits(seen.y));
 					},
@@ -653,6 +735,7 @@ impl Grid {
 			}
 			return;
 		};
+		let (col, cols) = self.bounds(ui, row, col, cols);
 		let rect =
 			gfx::Rect::new(f32::from(col) * m.w, self.slot_top(ui, row), f32::from(cols) * m.w, m.h);
 		let old = self.flash.pulse_rect.replace(rect);
@@ -720,6 +803,7 @@ impl Grid {
 	pub fn hit_rect(&self, ui: &Document) -> Option<gfx::Rect> {
 		let (slot, col, cols) = ui.painted::<Cells>(self.drawn.rows_el)?.frame.hit?;
 		let m = self.sizing.metrics?;
+		let (col, cols) = self.bounds(ui, slot, col, cols);
 		let rect = stencil_ui::PxRect::new(gfx::Rect::new(
 			f32::from(col) * m.w,
 			self.slot_top(ui, slot),
@@ -730,7 +814,8 @@ impl Grid {
 	}
 
 	/// The last layout's viewport rectangle of `cols` cells from visible
-	/// (`row`, `col`), once the cell is measured.
+	/// (`row`, `col`), once the cell is measured. [`Grid::text_rects`] finds
+	/// text the screen holds there.
 	pub fn cell_rect(&self, ui: &Document, row: u16, col: u16, cols: u16) -> Option<gfx::Rect> {
 		let (node, rect) = self.cell_anchor(ui, row, col, cols)?;
 		// Hosts still take an untyped window rectangle.

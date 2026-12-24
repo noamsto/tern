@@ -186,6 +186,9 @@ message SurfaceEnv {
   // The "Agents tray" setting is off: `hello` leaves out the `tray`
   // feature; unset (an older window): the tray.
   bool no_tray = 9;
+  // The "Right-to-left text" setting is off: screens never reorder text and
+  // say so (DECRQM for mode 8); unset (an older window): they do.
+  bool no_bidi = 10;
 }
 
 // A plugin block type a pane runs in place of a program (protocol 14).

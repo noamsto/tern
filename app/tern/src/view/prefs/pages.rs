@@ -801,6 +801,16 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		prefs,
 		model,
 		sec,
+		&stencil_i18n::tr!("prefs.pages.right_to_left_text"),
+		&stencil_i18n::tr!("prefs.pages.show_hebrew_in_reading_order"),
+		|s| s.bidi,
+		|s, v| s.bidi = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
 		&stencil_i18n::tr!("prefs.pages.native_command_output"),
 		&stencil_i18n::tr!("prefs.pages.show_recognized_commands_git_ls_cargo_docker"),
 		|s| s.command_lenses,

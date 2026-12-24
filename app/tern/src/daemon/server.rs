@@ -125,6 +125,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 		complete:      settings.native_completion,
 		fold_lines:    NonZeroU32::new(settings.fold_output_lines),
 		no_tray:       !settings.agents_tray,
+		no_bidi:       !settings.bidi,
 	}
 }
 
@@ -2676,6 +2677,7 @@ impl Daemon {
 				hour12,
 				fold_lines,
 				no_tray,
+				no_bidi,
 			} => {
 				let surfaces = SurfaceEnv {
 					enabled,
@@ -2686,6 +2688,7 @@ impl Daemon {
 					complete,
 					fold_lines,
 					no_tray,
+					no_bidi,
 				};
 				self.saves.dirty |= !self.defaults.told || surfaces != self.defaults.looks.surfaces;
 				self.defaults.looks.surfaces = surfaces;

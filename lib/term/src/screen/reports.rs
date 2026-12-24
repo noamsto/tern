@@ -194,7 +194,8 @@ impl Screen {
 		self.replies.extend_from_slice(reply.as_bytes());
 	}
 
-	/// The DECRQM status of a mode: 1 set, 2 reset, 0 unknown.
+	/// The DECRQM status of a mode: 1 set, 2 reset, 4 permanently reset, 0
+	/// unknown.
 	fn mode_status(&self, which: u32, private: bool) -> u8 {
 		use crate::mouse::{MouseEncoding, MouseTracking};
 		let set = |on: bool| if on { 1 } else { 2 };
@@ -225,6 +226,8 @@ impl Screen {
 		} else {
 			match which {
 				4 => set(self.modes.insert),
+				8 if self.surface_env().no_bidi => 4,
+				8 => set(self.modes.bidi),
 				20 => set(self.modes.newline),
 				_ => 0,
 			}

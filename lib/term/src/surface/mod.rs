@@ -862,6 +862,12 @@ pub struct SurfaceEnv {
 	///
 	/// [`Screen::surface_features`]: crate::Screen::surface_features
 	pub no_tray:       bool,
+	/// Show text in the order the cells hold it, right-to-left text
+	/// included, whatever BDSM says ([`Screen::bidi`]); no program hears of
+	/// it but through DECRQM.
+	///
+	/// [`Screen::bidi`]: crate::Screen::bidi
+	pub no_bidi:       bool,
 }
 
 /// What the views showing a screen cannot draw or report, which the `hello`

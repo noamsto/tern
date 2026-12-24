@@ -404,6 +404,7 @@ impl From<SurfaceEnv> for pb::SurfaceEnv {
 			complete,
 			fold_lines,
 			no_tray,
+			no_bidi,
 		} = env;
 		Self {
 			enabled,
@@ -416,6 +417,7 @@ impl From<SurfaceEnv> for pb::SurfaceEnv {
 			whole_output: fold_lines.is_none(),
 			fold_lines: fold_lines.map_or_default(NonZeroU32::get),
 			no_tray,
+			no_bidi,
 		}
 	}
 }
@@ -432,6 +434,7 @@ impl From<pb::SurfaceEnv> for SurfaceEnv {
 			whole_output,
 			fold_lines,
 			no_tray,
+			no_bidi,
 		} = pb;
 		let fold_lines = if whole_output {
 			None
@@ -439,7 +442,7 @@ impl From<pb::SurfaceEnv> for SurfaceEnv {
 			// An older window sends no length: the default one.
 			NonZeroU32::new(fold_lines).or(NonZeroU32::new(profile::FOLD_OUTPUT_LINES))
 		};
-		Self { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines, no_tray }
+		Self { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines, no_tray, no_bidi }
 	}
 }
 

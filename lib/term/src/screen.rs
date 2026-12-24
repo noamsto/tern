@@ -9,6 +9,7 @@
 
 mod ahead;
 mod bar;
+mod block;
 mod colors;
 mod csi;
 mod dcs;
@@ -47,6 +48,7 @@ use std::{
 use stencil_color::Rgb8;
 
 pub use self::{
+	block::Block,
 	dcs::TmuxControl,
 	elide::MarkerClick,
 	export::{Capture, CaptureFormat},
@@ -155,6 +157,9 @@ struct Modes {
 	newline:           bool,
 	/// DECSCNM (?5): the whole screen is drawn in reverse video.
 	reverse_video:     bool,
+	/// BDSM (8): the terminal puts right-to-left text in reading order
+	/// (implicit mode); reset, the program prints it in visual order itself.
+	bidi:              bool,
 	/// DECARM (?8): keys auto-repeat.
 	auto_repeat:       bool,
 	/// DECCOLM (?3): 132-column mode was requested (kitty only clears).
@@ -207,6 +212,7 @@ impl Default for Modes {
 			insert:            false,
 			newline:           false,
 			reverse_video:     false,
+			bidi:              true,
 			auto_repeat:       true,
 			columns_132:       false,
 			cursor_blink:      true,
@@ -244,6 +250,7 @@ impl Modes {
 			show_cursor:     self.show_cursor,
 			autowrap:        self.autowrap,
 			reverse_video:   self.reverse_video,
+			bidi:            self.bidi,
 			mouse_tracking:  self.mouse_tracking,
 			mouse_encoding:  self.mouse_encoding,
 		}
@@ -265,6 +272,7 @@ impl Modes {
 		self.show_cursor = saved.show_cursor;
 		self.autowrap = saved.autowrap;
 		self.reverse_video = saved.reverse_video;
+		self.bidi = saved.bidi;
 		self.mouse_tracking = saved.mouse_tracking;
 		self.mouse_encoding = saved.mouse_encoding;
 	}
@@ -300,6 +308,8 @@ struct SavedModes {
 	autowrap:        bool,
 	/// DECSCNM.
 	reverse_video:   bool,
+	/// BDSM.
+	bidi:            bool,
 	/// Which mouse events are reported (?1000/?1002/?1003).
 	mouse_tracking:  MouseTracking,
 	/// How mouse events are encoded (?1005/?1006/?1015/?1016).

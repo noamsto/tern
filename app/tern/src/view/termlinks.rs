@@ -754,7 +754,7 @@ fn cell_at(ui: &mut Document, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 		}
 		(on(ui, lo)? == (true, true)).then_some(lo)?
 	};
-	Some((row, col as u16))
+	Some((row, grid.logical_col(ui, row, col as u16)))
 }
 
 impl Row {
@@ -893,9 +893,9 @@ impl PaneMarks {
 	}
 
 	/// Places an underline under every mark whose path exists and every
-	/// URL, a segment per row it covers; notes whether a path is still
-	/// being checked.
-	fn place(&mut self, ui: &mut Document, grid: &Grid, exists: &pathlink::Exists, offset: usize) {
+	/// URL, a segment per row it covers (more where right-to-left text splits
+	/// it); notes whether a path is still being checked.
+	fn place(&mut self, ui: &Document, grid: &Grid, exists: &pathlink::Exists, offset: usize) {
 		self.segs.clear();
 		self.waiting = false;
 		for (k, mark) in self.marks.iter().enumerate() {
@@ -926,9 +926,10 @@ impl PaneMarks {
 				// A row a chat, a block or the dock stands over gets no mark:
 				// its text doesn't show.
 				if grid.row_shows(ui, row, offset)
-					&& let Some(r) = cells(ui, grid, row, col, stop - at)
+					&& let (Ok(col), Ok(cols)) = (u16::try_from(col), u16::try_from(stop - at))
 				{
-					self.segs.push((k, r));
+					let rects = grid.text_rects(ui, row, col, cols);
+					self.segs.extend(rects.into_iter().map(|r| (k, r)));
 				}
 				at = stop;
 			}
@@ -937,11 +938,6 @@ impl PaneMarks {
 			self.pressed = None;
 		}
 	}
-}
-
-/// The viewport rect of `cols` cells from column `col` of visible row `row`.
-fn cells(ui: &mut Document, grid: &Grid, row: u16, col: u32, cols: u32) -> Option<Rect> {
-	grid.cell_rect(ui, row, u16::try_from(col).ok()?, u16::try_from(cols).ok()?)
 }
 
 /// Marks in this pane are released with their grid. A stage can also move

@@ -41,6 +41,7 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	gfx,
 };
+use unicode_bidi::Level;
 
 use crate::{
 	Metrics,
@@ -419,7 +420,9 @@ impl Inner {
 					for (i, row) in frame.rows.iter_mut().enumerate() {
 						let at = u16::try_from(first + i).expect("visible row");
 						changed |= row.set_from(
-							Source { stamp: screen.row_stamp(at), abs: screen.abs_row(at) },
+							Source { stamp: screen.row_stamp(at), abs: screen.abs_row(at), bidi: None },
+							true,
+							Level::ltr,
 							|| screen.runs(at),
 						);
 					}

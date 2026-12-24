@@ -1133,7 +1133,7 @@ impl Stage {
 			return Some(doc.rect(el).raw());
 		}
 		let (row, col) = term.screen().cursor()?;
-		self.grid(doc, id)?.cell_rect(doc, row, col, 1)
+		self.grid(doc, id)?.text_rects(doc, row, col, 1).pop()
 	}
 
 	/// Every terminal grid handle with its pane's id and root (`.tn-pane`).
@@ -2947,7 +2947,7 @@ fn sync(app: &mut Tern, change: Change) {
 				.term
 				.as_ref()
 				.and_then(|t| t.screen().cursor())
-				.and_then(|(row, col)| view.body.grid(ui)?.cell_rect(ui, row, col, 1))
+				.and_then(|(row, col)| view.body.grid(ui)?.text_rects(ui, row, col, 1).pop())
 				.map(|c| c.center());
 			ripple(ui, view, Ripple::Bell, cursor, ripples);
 		}

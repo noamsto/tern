@@ -6621,6 +6621,14 @@ vi = "Các chương trình hỗ trợ Tern Surface Protocol (omp) vẽ các khun
 zh-Hans = "支持 Tern Surface Protocol (omp) 的程序会绘制原生视图。关闭后，程序会在终端字符网格中绘制界面。"
 zh-Hant = "支援 Tern Surface Protocol (omp) 的程式會繪製原生檢視。關閉後，程式會在終端機字元網格中繪製介面。"
 
+[prefs.pages.right_to_left_text]
+en = "Right-to-left text"
+he = "טקסט מימין לשמאל"
+
+[prefs.pages.show_hebrew_in_reading_order]
+en = "Terminals show text such as Hebrew in reading order. Programs that order it themselves can turn this off (CSI 8 l). Off, text shows in the order it was printed."
+he = "מסופים מציגים טקסט כמו עברית בסדר הקריאה. תוכניות שמסדרות את הטקסט בעצמן יכולות לכבות זאת (CSI 8 l). כשכבוי, הטקסט מוצג בסדר שבו הודפס."
+
 [prefs.pages.native_command_output]
 en = "Native command output"
 ar = "عرض مخرجات الأوامر بواجهة أصلية"

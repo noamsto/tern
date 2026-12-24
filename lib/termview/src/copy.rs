@@ -189,32 +189,35 @@ impl Grid {
 		let Some(m) = self.sizing.metrics else {
 			return;
 		};
-		let spans: Vec<(usize, u16, u16, u16)> = ui
-			.painted::<Cells>(self.drawn.rows_el)
+		let mut spans: Vec<(usize, u16, u16, u16)> = Vec::new();
+		let cells = ui.painted::<Cells>(self.drawn.rows_el);
+		for (r, row) in cells
 			.iter()
 			.flat_map(|cells| cells.frame.rows.iter().enumerate())
-			.filter_map(|(r, row)| {
-				let runs = row.runs.as_deref()?;
-				let from = runs.iter().filter(|x| x.selected).map(|x| x.col).min()?;
-				let to = runs
-					.iter()
-					.filter(|x| x.selected)
-					.map(|x| x.col + x.cols)
-					.max()?;
-				// Where the row's text ends (trailing blanks aside), so the
-				// chip lands after it, not on it.
-				let text_end = runs
-					.iter()
-					.filter(|x| !x.text.trim_end().is_empty())
-					.map(|x| {
-						let blanks = x.text.len() - x.text.trim_end().len();
-						(x.col + x.cols).saturating_sub(u16::try_from(blanks).unwrap_or(u16::MAX))
-					})
-					.max()
-					.unwrap_or(0);
-				Some((r, from, to, text_end))
-			})
-			.collect();
+		{
+			let runs = row.runs.as_deref().unwrap_or_default();
+			// Where the row's text ends (trailing blanks aside), so the
+			// chip lands after it, not on it.
+			let text_end = runs
+				.iter()
+				.filter(|x| !x.text.trim_end().is_empty())
+				.map(|x| {
+					let blanks = x.text.len() - x.text.trim_end().len();
+					(x.col + x.cols).saturating_sub(u16::try_from(blanks).unwrap_or(u16::MAX))
+				})
+				.max()
+				.unwrap_or(0);
+			let first = spans.len();
+			for run in runs.iter().filter(|x| x.selected) {
+				let end = run.col + run.cols;
+				match spans[first..].last_mut() {
+					// Reordered text can leave gaps in what a row selects.
+					Some((_, _, to, _)) if row.order().is_none() || *to == run.col => *to = end,
+					_ => spans.push((r, run.col, end, text_end)),
+				}
+			}
+		}
+		drop(cells);
 		let rects: Vec<gfx::Rect> = spans
 			.iter()
 			.map(|&(r, from, to, _)| {
