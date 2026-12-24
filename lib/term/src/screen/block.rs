@@ -281,9 +281,7 @@ impl Shown<'_> {
 			} else {
 				line.content_len()
 			};
-			for col in 0..end {
-				line.push_text(col, &mut text);
-			}
+			line.push_texts(end, &mut text);
 			head.get_or_insert(text.len());
 		}
 		let lead = Lead::of(&text);
