@@ -1,5 +1,5 @@
 {
-  description = "Development shell for Tern";
+  description = "Tern with right-to-left terminal text";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -84,6 +84,19 @@
           );
         }
       );
+
+      packages.aarch64-darwin =
+        let
+          pkgs = import nixpkgs {
+            system = "aarch64-darwin";
+            overlays = [ rust-overlay.overlays.default ];
+          };
+          tern = pkgs.callPackage ./nix/package.nix { };
+        in
+        {
+          inherit tern;
+          default = tern;
+        };
 
       formatter = eachSystem (pkgs: pkgs.nixfmt);
     };
