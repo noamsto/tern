@@ -59,6 +59,7 @@ impl Session {
 			fold_lines: NonZeroU32::new(self.settings.fold_output_lines),
 			no_tray: !self.settings.agents_tray,
 			no_bidi: !self.settings.bidi,
+			keep_commands: self.settings.command_blocks,
 		};
 		let was = self.looks.surfaces;
 		if env == was {

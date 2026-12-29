@@ -202,6 +202,11 @@ fn bare_autolinks_trim_and_respect_left_boundaries() {
 		"(see <a https://a.b/c>https://a.b/c</a>). and <a https://a.b/(c)>https://a.b/(c)</a>"
 	);
 	assert_eq!(render("a \"l (https://x)\" b"), "a \"l (<a https://x>https://x</a>)\" b");
+	assert_eq!(
+		render("PR(https://a.b/1)은 (https://a.b/(c))에서 and https://a.b/(c))+d"),
+		"PR(<a https://a.b/1>https://a.b/1</a>)은 (<a https://a.b/(c)>https://a.b/(c)</a>)에서 and \
+		 <a https://a.b/(c))+d>https://a.b/(c))+d</a>"
+	);
 	assert_eq!(render("www.x.com, now"), "<a http://www.x.com>www.x.com</a>, now");
 	assert_eq!(render("~/meta/www.share/x and xhttp://a.b"), "~/meta/www.share/x and xhttp://a.b");
 	assert_eq!(render("*https://a.b/c*"), "<em><a https://a.b/c>https://a.b/c</a></em>");

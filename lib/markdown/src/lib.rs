@@ -68,10 +68,12 @@
 mod i18n;
 
 pub mod anchor;
+mod backticks;
 mod block;
 mod chunk;
 mod content;
 mod diffs;
+mod direction;
 mod directive;
 #[cfg(feature = "editor")]
 pub mod edit;
@@ -91,6 +93,7 @@ use std::borrow::Cow;
 use stencil_color::Rgba8;
 
 pub use self::{
+	backticks::{BacktickRun, backtick_runs, code_paragraphs, escaped},
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	diffs::{DiffFile, DiffHunk, DiffLine, DiffLineKind, diff_files},
 	inline::{InlineMark, InlineMarks, Schemes, plain},
@@ -110,26 +113,28 @@ const MAX_DEPTH: usize = 32;
 pub struct Options {
 	/// Drop the first `#` heading when it is the first block (the doc view
 	/// shows the title separately).
-	pub skip_title:      bool,
+	pub skip_title:          bool,
+	/// Leave bare file locations in prose when its renderer detects paths.
+	pub skip_bare_locations: bool,
 	/// Keep the spaces and tabs ending a paragraph's or heading's lines as
 	/// text, as typed (CommonMark drops them; an editor draws them so a
 	/// typed space shows). Two or more before a line ending stay a hard
 	/// break.
-	pub trailing_spaces: bool,
+	pub trailing_spaces:     bool,
 	/// Make every line ending inside a paragraph or heading a hard break,
 	/// as omp draws Markdown in a terminal and GitHub draws comments
 	/// (CommonMark joins the lines with a space).
-	pub breaks:          bool,
+	pub breaks:              bool,
 	/// In generated replies only, resume Markdown after a complete SVG
 	/// whose closing fence is missing. Use [`Options::chunk_iter`] and
 	/// [`Options::definitions`] with the same options for incremental views.
-	pub recover_svg:     bool,
+	pub recover_svg:         bool,
 	/// The math read: `$…$` and `\(…\)` inline, `$$…$$`, `\[…\]` and
 	/// `\begin{env}` blocks ([`Math::On`] by default).
-	pub math:            Math,
+	pub math:                Math,
 	/// Link schemes kept beyond the usual ones ([`Inline::Link`]), for the
 	/// reader to act on.
-	pub schemes:         Schemes,
+	pub schemes:             Schemes,
 }
 
 /// A parsed markdown document, borrowing from its source.
@@ -301,6 +306,13 @@ pub enum Block<'a> {
 }
 
 impl<'a> Block<'a> {
+	/// Whether the block's prose reads right to left: the side a list hangs its
+	/// markers on. Its first strong letter tells, passing over what is not
+	/// prose, such as code, math and image names.
+	pub fn reads_rtl(&self) -> bool {
+		direction::block(self).unwrap_or(false)
+	}
+
 	/// Calls `f` with each run of blocks nested in this one, in document
 	/// order: list items', a quote's, callout's or fold's body, every pane's,
 	/// step's and tile's blocks, a tree's nodes' blocks (nested nodes after

@@ -16,6 +16,7 @@
 use std::{borrow::Cow, fmt, time::Duration};
 
 use stencil_i18n::tr;
+use stencil_math::DRect;
 
 use crate::{Clipboard, ClipboardData, Host, Rect};
 
@@ -48,6 +49,37 @@ pub fn user_idle() -> Option<Duration> {
 	#[cfg(not(any(target_os = "macos", windows)))]
 	{
 		None
+	}
+}
+
+/// The longest gap between the presses of a double click: the user's setting
+/// on macOS and Windows, elsewhere the one this crate counts clicks by (iOS
+/// counts taps itself and tells no interval).
+#[must_use]
+pub fn double_click_time() -> Duration {
+	#[cfg(target_os = "macos")]
+	{
+		crate::mac::double_click_time()
+	}
+	#[cfg(windows)]
+	{
+		crate::win::double_click_time()
+	}
+	#[cfg(target_os = "linux")]
+	{
+		Duration::from_secs_f64(crate::linux::MULTI_CLICK.interval)
+	}
+	#[cfg(target_os = "android")]
+	{
+		Duration::from_secs_f64(crate::android::MULTI_CLICK.interval)
+	}
+	#[cfg(wasm)]
+	{
+		Duration::from_secs_f64(crate::web::MULTI_CLICK.interval)
+	}
+	#[cfg(target_os = "ios")]
+	{
+		Duration::from_secs_f64(0.5)
 	}
 }
 
@@ -569,6 +601,30 @@ pub struct Display {
 	pub scale:     f64,
 	/// Holds the menu bar / is the primary monitor.
 	pub primary:   bool,
+}
+
+/// The location kept for a desktop window across launches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowAnchor {
+	/// The frame's top-left in screen points; also used by older Windows saves.
+	ScreenPoints((i32, i32)),
+	/// A Windows outer frame `[left, top, width, height]` in virtual-screen
+	/// pixels.
+	WindowsPixels([i32; 4]),
+}
+
+impl Display {
+	/// Whether the work area exposes enough of a window's title bar to drag it.
+	/// `frame` is in the same screen-point space as the display;
+	/// `window_point` is how many of the display's points one of the window's
+	/// own measures (1 unless they scale differently).
+	pub fn shows_window_grip(&self, frame: DRect, window_point: f64) -> bool {
+		let area = self.work_area.as_drect();
+		// Below the invisible resize border, with enough room to grab.
+		let grip_y = frame.y + 16.0 * window_point;
+		let width = (frame.x + frame.w).min(area.x + area.w) - frame.x.max(area.x);
+		(area.y..area.y + area.h).contains(&grip_y) && width >= 64.0 * window_point
+	}
 }
 
 /// The host's clipboard: [`Host::clipboard_text`], [`Host::clipboard`],

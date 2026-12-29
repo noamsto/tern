@@ -24,12 +24,13 @@ use crate::{
 /// paragraph's or heading's lines as text (a typed space stays where it was
 /// typed), as the old editor did.
 pub const OPTIONS: Options = Options {
-	skip_title:      false,
-	trailing_spaces: true,
-	breaks:          false,
-	recover_svg:     false,
-	math:            Math::On,
-	schemes:         crate::Schemes::NONE,
+	skip_title:          false,
+	skip_bare_locations: false,
+	trailing_spaces:     true,
+	breaks:              false,
+	recover_svg:         false,
+	math:                Math::On,
+	schemes:             crate::Schemes::NONE,
 };
 
 /// A parsed document.
@@ -62,6 +63,43 @@ pub fn parse(src: &str) -> Parsed {
 	}
 	let doc = NodeType::Doc.create(None, Fragment::from_vec(nodes), MarkSet::none());
 	Parsed { doc, blocks, style }
+}
+
+/// An editable Markdown heading and its location in the original document.
+pub struct Heading {
+	/// The heading's plain-text label.
+	pub title:  String,
+	/// Its Markdown level (1–6).
+	pub level:  u8,
+	/// Byte offset of the heading in the original source.
+	pub offset: usize,
+}
+
+/// Reads headings in document order, using the editor's syntax, source map
+/// and front matter rules.
+pub fn headings(src: &str) -> Vec<Heading> {
+	let base = front_matter(src).map_or(0, |fm| fm.rest);
+	let (nodes, map, anchors) = parse_anchored(&src[base..], &Definitions::default());
+	let mut starts = anchors.into_iter().filter_map(|anchor| {
+		let Anchor::Leaf(i) = anchor else { return None };
+		let span = &map.blocks[i];
+		matches!(span.kind, BlockKind::Heading { .. }).then_some(base + span.span.start as usize)
+	});
+	let mut out = Vec::new();
+	let mut visit = |node: &Node| {
+		if let Attrs::Heading { level, .. } = node.attrs()
+			&& let Some(offset) = starts.next()
+		{
+			out.push(Heading { title: node.text_content(), level: *level, offset });
+		}
+		!node.is_textblock()
+	};
+	for node in &nodes {
+		if visit(node) {
+			node.descendants(&mut |child, _, _, _| visit(child));
+		}
+	}
+	out
 }
 
 /// The top-level nodes of `src` and their spans (relative to `src`), a

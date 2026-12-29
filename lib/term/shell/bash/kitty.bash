@@ -44,6 +44,16 @@ if [[ -n ${_ksi_loaded-} ]]; then
 	return
 fi
 _ksi_loaded=1
+# This file's directory: bash holds `BASH_SOURCE` as the path the terminal
+# passed in `ENV`, spelled with backslashes on Windows
+# (`C:\Users\me\bash\kitty.bash`), where `%/*` finds no `/`. A
+# Unix path may hold a literal `\` of its own, so only the Windows spelling
+# has its separators rewritten.
+_ksi_bash_dir=${BASH_SOURCE[0]}
+case ${OSTYPE-} in
+	msys* | cygwin*) _ksi_bash_dir=${_ksi_bash_dir//\\//} ;;
+esac
+_ksi_bash_dir=${_ksi_bash_dir%/*}
 
 _ksi_value=$KITTY_SHELL_INTEGRATION
 _ksi_inject=${KITTY_BASH_INJECT-}
@@ -62,6 +72,9 @@ builtin unset KITTY_BASH_POSIX_ENV ENV
 
 _ksi_sourceable() { [[ -f $1 && -r $1 ]]; }
 
+# ble.sh looks for this marker to defer attaching until the prompt hooks are
+# installed. Otherwise a ble-attach in a startup file draws an unmarked prompt.
+kitty_bash_inject=1
 if [[ $_ksi_inject == *posix* ]]; then
 	# POSIX mode makes bash read $ENV instead of its startup files, so run that
 	# file too, the way bash would have.
@@ -117,7 +130,7 @@ if [[ $- == *u* ]]; then
 	builtin set +u
 fi
 builtin unset -f _ksi_sourceable
-builtin unset _ksi_file _ksi_rcfile _ksi_posix_env
+builtin unset kitty_bash_inject _ksi_file _ksi_rcfile _ksi_posix_env
 
 # The directories TERN_PATH_PREPEND named go first on PATH, in their order and
 # each once, now that the startup files have run.
@@ -163,12 +176,9 @@ case ${OSTYPE-} in msys* | cygwin*) _ksi_cygwin=1 ;; esac
 builtin unset _ksi_value _ksi_flag _ksi_inject
 
 # What the trap knows of the command line: 1 while one runs and until the
-# prompt command after it, 0 at the prompt, 2 in a prompt command that no
-# command line preceded (an empty line, Ctrl+C, a syntax error). 1 until the
-# first prompt has been printed, so that the trap which fires before the
-# prompt command has something to close.
-_ksi_state=1
-_ksi_seen_prompt=0
+# prompt command after it, 0 at the prompt, 2 in a prompt command with no
+# command to close (startup, an empty line, Ctrl+C, or a syntax error).
+_ksi_state=2
 # The statuses of the last pipeline, space-separated, as the trap found them
 # when the prompt command started.
 _ksi_pipestatus=
@@ -294,6 +304,10 @@ _ksi_hints() {
 	w=("${w[@]:1}")
 	case $prog in
 		git)
+			if [[ -n ${_ksi_git_line-} ]]; then
+				_ksi_git_viewed "${w[@]}" && _ksi_reply=(GIT_PAGER cat)
+				return 0
+			fi
 			while [[ ${w[0]-} == -* ]]; do
 				# `git -p log` asks for the pager: leave it be.
 				[[ ${w[0]} == -p || ${w[0]} == --paginate ]] && return 0
@@ -393,10 +407,9 @@ _ksi_prompt_command() {
 	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_prompt_command; return 0; }
 	(( ! _ksi_npp )) || _npp_begin
 	_ksi_unhint
-	if [[ $_ksi_state == 1 ]] && (( _ksi_seen_prompt )) && (( _ksi_marks )); then
+	if [[ $_ksi_state == 1 ]] && (( _ksi_marks )); then
 		_ksi_osc "133;D;$_ksi_status"
 	fi
-	_ksi_seen_prompt=1
 	_ksi_report_cwd
 	_ksi_set_title "$PWD"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_bar"
@@ -504,6 +517,11 @@ _ksi_expand_alias() {
 	return 0
 }
 
+# git aliases (../git/aliases.sh); without that file there are none.
+_ksi_git_alias() { _ksi_git_line=; }
+[[ ! -r $_ksi_bash_dir/../git/aliases.sh ]] ||
+	builtin source "$_ksi_bash_dir/../git/aliases.sh"
+
 # Reports the start of a command's output, with the command line, shell-quoted
 # so that the terminal can show it and run it again, and the line with its
 # alias expanded (`$2`) when there is one.
@@ -571,11 +589,12 @@ _ksi_preexec() {
 
 _ksi_begin() {
 	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_begin "$1"; return 0; }
-	builtin local _ksi_line="$1" _ksi_expanded
+	builtin local _ksi_line="$1" _ksi_expanded _ksi_git_line
 	_ksi_state=1
 	_ksi_expand_alias "$_ksi_line"
-	(( _ksi_marks )) && _ksi_command_start "$_ksi_line" "$_ksi_expanded"
-	_ksi_hint "${_ksi_expanded:-$_ksi_line}"
+	_ksi_git_alias "${_ksi_expanded:-$_ksi_line}"
+	(( _ksi_marks )) && _ksi_command_start "$_ksi_line" "${_ksi_git_line:-$_ksi_expanded}"
+	_ksi_hint "${_ksi_git_line:-${_ksi_expanded:-$_ksi_line}}"
 	_ksi_set_title "$_ksi_line"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_block"
 	(( ! _ksi_npp )) || _npp_preexec "$_ksi_line" "$_ksi_expanded"
@@ -682,8 +701,8 @@ _ksi_arm() {
 # the shell runs), which needs the marks: the terminal attaches the bar at
 # OSC 133;A.
 if [[ -n $_ksi_native_prompt ]] && (( _ksi_marks )) &&
-	[[ -r ${BASH_SOURCE[0]%/*}/native-prompt.bash ]]; then
-	builtin source "${BASH_SOURCE[0]%/*}/native-prompt.bash"
+	[[ -r $_ksi_bash_dir/native-prompt.bash ]]; then
+	builtin source "$_ksi_bash_dir/native-prompt.bash"
 fi
 builtin unset _ksi_native_prompt _ksi_npp_columns _ksi_npp_env _ksi_npp_file
 # The parts go on lines of their own: the user's prompt command may end in `;`
@@ -719,7 +738,7 @@ if [[ -n $_ksi_ble ]]; then
 		def=$(builtin declare -f ble-edit/exec/.adjust-eol 2> /dev/null) || return 0
 		builtin eval "_ksi_ble_adjust_eol() ${def#*$'\n'}"
 		ble-edit/exec/.adjust-eol() {
-			if [[ $_ksi_state == 1 ]] && (( _ksi_seen_prompt && _ksi_marks )); then
+			if [[ $_ksi_state == 1 ]] && (( _ksi_marks )); then
 				_ksi_osc "133;D;${_ble_edit_exec_lastexit:-0}"
 				_ksi_state=2
 			fi
@@ -738,7 +757,7 @@ fi
 
 # ssh.sh is in ../ssh. A function the startup files defined is kept.
 if (( _ksi_ssh )) && ! builtin declare -F ssh > /dev/null; then
-	_ksi_ssh_script=${BASH_SOURCE[0]%/*}/../ssh/ssh.sh
+	_ksi_ssh_script=$_ksi_bash_dir/../ssh/ssh.sh
 	ssh() {
 		if [[ -r $_ksi_ssh_script ]]; then
 			builtin command sh "$_ksi_ssh_script" "$@"
@@ -830,17 +849,17 @@ if [[ -n ${TERN_EXE-} ]] && ! builtin complete -p tern > /dev/null 2>&1; then
 fi
 
 # A line that starts with `?` asks omp: see tern-ask.bash, next to this file.
-[[ -z ${TERN_EXE-} || ! -r ${BASH_SOURCE[0]%/*}/tern-ask.bash ]] ||
-	builtin source "${BASH_SOURCE[0]%/*}/tern-ask.bash"
+[[ -z ${TERN_EXE-} || ! -r $_ksi_bash_dir/tern-ask.bash ]] ||
+	builtin source "$_ksi_bash_dir/tern-ask.bash"
 # Typed ACP CLIs (including aliases, `command`, wrapper functions and paths):
 # see tern-acp.bash, next to this file.
-[[ -z ${TERN_ACP-} || ! -r ${BASH_SOURCE[0]%/*}/tern-acp.bash ]] ||
-	builtin source "${BASH_SOURCE[0]%/*}/tern-acp.bash"
+[[ -z ${TERN_ACP-} || ! -r $_ksi_bash_dir/tern-acp.bash ]] ||
+	builtin source "$_ksi_bash_dir/tern-acp.bash"
 # Tab opens Tern's native completion list: see tern-complete.bash, next to this
 # file. It edits the line readline holds, which a key's command can from bash 4
 # on: an older bash (macOS's is 3.2) keeps its own completion.
-[[ ${TERN_COMPLETE-} != 1 || ${BASH_VERSINFO[0]} -lt 4 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
-	builtin source "${BASH_SOURCE[0]%/*}/tern-complete.bash"
+[[ ${TERN_COMPLETE-} != 1 || ${BASH_VERSINFO[0]} -lt 4 || ! -r $_ksi_bash_dir/tern-complete.bash ]] ||
+	builtin source "$_ksi_bash_dir/tern-complete.bash"
 (( ! _ksi_nounset )) || builtin set -u
 builtin unset _ksi_nounset
 builtin shopt "$_ksi_aliases" expand_aliases

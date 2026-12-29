@@ -40,6 +40,8 @@ pub(super) struct Client {
 	pub(super) key:       KeyState,
 	/// What it sees of the panes.
 	pub(super) view:      View,
+	/// Its terminal colors, reported on attachment and appearance changes.
+	pub(super) theme:     Option<Box<stencil_term::Theme>>,
 	/// It follows what the panes ask of their user
 	/// ([`Request::Attention`]).
 	pub(super) attention: bool,
@@ -53,25 +55,39 @@ pub(super) struct Client {
 /// What a connection is: its reply queue, protocol and who it is.
 pub(super) struct Conn {
 	/// Its byte-budgeted reply queue, shared with its workers.
-	pub(super) tx:       Outbox,
+	pub(super) tx:          Outbox,
 	/// It said hello with the right version.
-	pub(super) ready:    bool,
+	pub(super) ready:       bool,
 	/// The protocol level its hello gave ([`wire::VERSION`] of its build).
-	pub(super) version:  u32,
+	pub(super) version:     u32,
 	/// Who it is: what the network service verified, else the daemon's
 	/// own user.
-	pub(super) identity: Identity,
+	pub(super) identity:    Identity,
 	/// What it is (a hello the network service stamped is remote).
-	pub(super) kind:     ClientKind,
+	pub(super) kind:        ClientKind,
 	/// When it said hello, in milliseconds since the Unix epoch.
-	pub(super) since:    u64,
+	pub(super) since:       u64,
 	/// The process at the other end, where the system says: a restart ends
 	/// it when the window hangs ([`restart`]).
-	pub(super) pid:      Option<u32>,
+	pub(super) pid:         Option<u32>,
 	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
 	/// only its welcome and their answers, through [`Self::frame`] (forks
 	/// through [`json::fork_answer`]).
-	pub(super) json:     bool,
+	pub(super) json:        Option<JsonScript>,
+	/// True only for a direct native local client (`Hello.native`, local
+	/// `Window`/`Cli`, never a web relay or remote host).
+	pub(super) native:      bool,
+	/// Authoritative allowlisted graphical-session snapshot reported by this
+	/// native local client ([`Request::SessionEnv`]); `None` when none was
+	/// reported or for non-native clients.
+	pub(super) session_env: Option<Vec<(String, String)>>,
+}
+
+/// The routing context of a JSON script on the daemon socket.
+#[derive(Clone, Copy)]
+pub(super) struct JsonScript {
+	/// The pane that launched the peer, if identified from its process tree.
+	pub(super) pane: Option<u64>,
 }
 
 /// A connection's window key: which it shows, its id block and the
@@ -102,6 +118,14 @@ pub(super) struct KeyState {
 	/// only where the panes it starts begin, before its structure names
 	/// them.
 	pub(super) every:   bool,
+	/// Its user asked for this window or has had its panes on screen
+	/// ([`Request::Viewed`]), rather than a launch attaching it on its own.
+	/// One too old to say ([`wire::VIEWERS_LEVEL`]) counts as viewed: its
+	/// user may be working in it.
+	pub(super) viewed:  bool,
+	/// Who else views its key, as it last heard ([`Reply::Viewers`]);
+	/// `None` while it does not follow that ([`Request::FollowViewers`]).
+	pub(super) viewers: Option<wire::Viewers>,
 }
 
 impl KeyState {
@@ -112,9 +136,8 @@ impl KeyState {
 	}
 
 	/// Whether it is a window of window key `key`: its own, unless it closed
-	/// for good or shows every window. Only such a window keeps the key's
-	/// programs running as another window of it closes for good
-	/// ([`Daemon::close_window`]), and keeps launches from reopening it.
+	/// for good or shows every window. Such a window of this machine keeps
+	/// launches from reopening the key ([`Daemon::shown_here`]).
 	pub(super) fn shows(&self, key: &str) -> bool {
 		!self.closed && !self.every && self.window == key
 	}
@@ -475,13 +498,16 @@ impl Client {
 				kind: ClientKind::Window,
 				since: 0,
 				pid,
-				json: false,
+				json: None,
+				native: false,
+				session_env: None,
 			},
 			events:             Events::NONE,
 			sessions:           Sessions::default(),
 			offers:             Offers::default(),
 			key:                KeyState::default(),
 			view:               View::default(),
+			theme:              None,
 			attention:          false,
 			#[cfg(hosts)]
 			away:               false,
@@ -503,7 +529,9 @@ impl Client {
 	/// A window that speaks per-pane parsed-byte credit
 	/// ([`wire::CREDIT_LEVEL`]).
 	pub(super) const fn metered(&self) -> bool {
-		self.conn.version >= wire::CREDIT_LEVEL && self.conn.kind.is_window() && !self.conn.json
+		self.conn.version >= wire::CREDIT_LEVEL
+			&& self.conn.kind.is_window()
+			&& self.conn.json.is_none()
 	}
 
 	/// Whether pane `pane`'s replies reach it (when it shows the pane).
@@ -608,6 +636,36 @@ impl Client {
 		self.conn.ready && self.conn.kind == ClientKind::Window && self.offers.controls
 	}
 
+	/// Whether it keeps window key `key`'s programs running as another
+	/// window of the key closes for good ([`Daemon::close_window`]): a
+	/// window of the daemon's own user showing it always, one of another
+	/// machine or a browser tab once its user viewed it
+	/// ([`KeyState::viewed`]).
+	pub(super) fn holds(&self, key: &str) -> bool {
+		self.conn.ready
+			&& self.key.shows(key)
+			&& match self.conn.kind {
+				ClientKind::Window => true,
+				ClientKind::Remote => self.key.viewed,
+				ClientKind::Cli | ClientKind::Tray => false,
+			}
+	}
+
+	/// What another window's user is told it is ([`wire::Viewers`]): who is
+	/// behind it, or nothing for a window of the daemon's own user and for
+	/// a key known by its fingerprint alone.
+	pub(super) fn viewer(&self) -> String {
+		if self.conn.kind == ClientKind::Window {
+			return String::new();
+		}
+		let label = self.conn.identity.label();
+		if label.starts_with("SHA256:") {
+			String::new()
+		} else {
+			label
+		}
+	}
+
 	/// What [`Request::Inspect`] and client events tell about it.
 	pub(super) fn info(&self, conn: u64) -> ClientInfo {
 		ClientInfo {
@@ -631,7 +689,7 @@ impl Client {
 	/// `reply` as a frame for it: protobuf, or for a JSON script the
 	/// replies it reads (`None` for the rest).
 	pub(super) fn frame(&self, reply: &Reply) -> Option<Bytes> {
-		if !self.conn.json {
+		if self.conn.json.is_none() {
 			return framed(reply);
 		}
 		wire::frame(&json::encode(reply)?)

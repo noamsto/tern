@@ -52,7 +52,7 @@ use super::{
 		scroll_phase, swipe_direction, unbound_command, utf16_len,
 	},
 	menu::{self, Built, Mode},
-	window,
+	system, window,
 };
 #[cfg(feature = "tray")]
 use crate::Tray;
@@ -107,8 +107,6 @@ pub enum Deferred {
 	Maximize,
 	/// `toggleFullScreen:`.
 	ToggleFullScreen,
-	/// Terminate the application.
-	Quit,
 	/// Close the window (`close`, which skips `windowShouldClose:`).
 	Close,
 	/// Show the requested context menus (`popup_next`).
@@ -149,6 +147,43 @@ enum Clock {
 }
 
 impl Clock {
+	/// Schedules a new timer without starting its ticks.
+	fn timer(timer: Retained<NSTimer>, interval: f64) -> Self {
+		timer.setFireDate(&NSDate::distantFuture());
+		// SAFETY: this is the current thread's run loop; the mode is an
+		// immutable Foundation constant.
+		unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+		Self::Timer { timer, interval, paused: Cell::new(true), next: Cell::new(0.0) }
+	}
+
+	/// Replaces a display link or a timer whose interval changed, carrying
+	/// over its running state and any request made while creating the clock.
+	fn rebuild(
+		slot: &RefCell<Option<Self>>,
+		hz: f64,
+		frame_requested: &Cell<bool>,
+		make_clock: impl FnOnce() -> Self,
+	) -> bool {
+		let Some(old) = slot.borrow_mut().take_if(|clock| match clock {
+			Self::Link(_) => true,
+			Self::Timer { interval, .. } => (*interval - 1.0 / hz).abs() > 1e-6,
+		}) else {
+			return false;
+		};
+		let paused = match &old {
+			Self::Link(link) => link.isPaused(),
+			Self::Timer { paused, .. } => paused.get(),
+		};
+		// Leave the slot empty across AppKit calls so nested rebuilds stay out.
+		old.invalidate();
+		let clock = make_clock();
+		if !paused || frame_requested.get() {
+			clock.set_paused(false);
+		}
+		slot.replace(Some(clock));
+		true
+	}
+
 	/// Caps the link's ticks at `hz` a second (`None`: the display's own
 	/// rate), so a variable-refresh display can refresh slower while the
 	/// app's frames need no more. The timer (macOS 13) keeps its interval.
@@ -219,6 +254,8 @@ enum Queued {
 	Resize { coalesce: bool },
 	/// A [`Proxy::wake`](crate::Proxy::wake) to deliver.
 	Wake,
+	/// A `terminate:` to send again, now that the app can be asked.
+	Terminate,
 	/// Reapply the backdrop when the private system preference changes.
 	#[cfg(not(feature = "reduce-transparency"))]
 	Backdrop,
@@ -1282,7 +1319,7 @@ impl StencilView {
 			.set(workspace.accessibilityDisplayShouldIncreaseContrast());
 		iv.differentiate_without_color
 			.set(workspace.accessibilityDisplayShouldDifferentiateWithoutColor());
-		self.start_clock();
+		iv.clock.replace(Some(self.make_clock(self.screen_hz())));
 		let center = NSWorkspace::sharedWorkspace().notificationCenter();
 		let observer: &AnyObject = self;
 		// SAFETY: the observer implements the selector taking an
@@ -1574,13 +1611,13 @@ impl StencilView {
 	}
 
 	/// The window moved to another screen: its clock takes the cap the app
-	/// asked for there, or runs at that display's own rate. The display link
-	/// follows the window's screen by itself; the timer standing in for one
-	/// (macOS 13) starts again at the new screen's rate.
+	/// asked for there, or runs at that display's own rate. Its display link
+	/// is rebuilt for the new screen; the timer standing in for one (macOS
+	/// 13) starts again at the new screen's rate.
 	pub(crate) fn screen_changed(&self) {
-		let iv = self.ivars();
-		let hz = self.screen_hz();
-		let previous_hz = iv.screen_hz.replace(hz);
+		let previous_hz = self.display_hz();
+		self.rebuild_clock();
+		let hz = self.display_hz();
 		let screen = self.window().and_then(|window| window.screen());
 		tracing::info!(
 			previous_hz,
@@ -1589,20 +1626,6 @@ impl StencilView {
 			scale = screen.as_ref().map(|screen| screen.backingScaleFactor()),
 			"window changed screen"
 		);
-		let stale = matches!(
-			iv.clock.borrow().as_ref(),
-			Some(Clock::Timer { interval, .. }) if (*interval - 1.0 / hz).abs() > 1e-6
-		);
-		if stale {
-			if let Some(clock) = iv.clock.replace(None) {
-				clock.invalidate();
-			}
-			self.start_clock();
-			if iv.frame_requested.get() {
-				self.pause_clock(false);
-			}
-		}
-		self.apply_frame_rate();
 		// Moving between displays need not change the backing *size*. The
 		// old display may still be scanning out buffers from this window.
 		self.backing_changed();
@@ -2337,11 +2360,10 @@ impl StencilView {
 	/// Creates the paused vsync clock on the main run loop: the view's
 	/// display link, or where `NSView` has none (macOS 13) a timer at the
 	/// screen's refresh rate.
-	fn start_clock(&self) {
+	fn make_clock(&self, hz: f64) -> Clock {
 		let target: &AnyObject = self;
-		let hz = self.screen_hz();
 		self.ivars().screen_hz.set(hz);
-		let clock = if self.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
+		if self.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
 			// SAFETY: the target implements `stencilDisplayTick:` taking the
 			// CADisplayLink.
 			let link =
@@ -2370,13 +2392,22 @@ impl StencilView {
 					true,
 				)
 			};
-			timer.setFireDate(&NSDate::distantFuture());
-			// SAFETY: scheduling on the main run loop from the main thread;
-			// the mode is an immutable Foundation constant.
-			unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
-			Clock::Timer { timer, interval, paused: Cell::new(true), next: Cell::new(0.0) }
-		};
-		self.ivars().clock.replace(Some(clock));
+			Clock::timer(timer, interval)
+		}
+	}
+
+	/// Rebinds the display link to the live display after wake or a screen
+	/// change. The macOS 13 timer only needs replacing if its interval
+	/// changed. A detached view has no clock to replace.
+	pub(crate) fn rebuild_clock(&self) {
+		let iv = self.ivars();
+		if iv.clock.borrow().is_none() {
+			return;
+		}
+		let hz = self.screen_hz();
+		if Clock::rebuild(&iv.clock, hz, &iv.frame_requested, || self.make_clock(hz)) {
+			self.apply_frame_rate();
+		}
 	}
 
 	/// Display-link tick: starts the next refresh interval and runs one
@@ -2541,6 +2572,9 @@ impl StencilView {
 					},
 					Queued::Resize { coalesce } => self.notify_resize(coalesce),
 					Queued::Wake => self.wake(),
+					Queued::Terminate => {
+						NSApplication::sharedApplication(self.mtm()).terminate(None);
+					},
 					#[cfg(not(feature = "reduce-transparency"))]
 					Queued::Backdrop => {
 						self.with_client(|_, host| host.refresh_backdrop());
@@ -2586,7 +2620,6 @@ impl StencilView {
 					window.toggleFullScreen(None);
 				}
 			},
-			Deferred::Quit => window::terminate(self.mtm()),
 			Deferred::Close => {
 				if let Some(window) = self.window() {
 					window.close();
@@ -2616,6 +2649,16 @@ impl StencilView {
 		}
 	}
 
+	/// Whether a callback of the app is running: an event only queues.
+	pub(super) fn is_busy(&self) -> bool {
+		self.is_attached() && self.ivars().client.borrow().is_none()
+	}
+
+	/// Sends `terminate:` again once the app's running callback returned.
+	pub(super) fn terminate_later(&self) {
+		self.ivars().queued.borrow_mut().push(Queued::Terminate);
+	}
+
 	/// Delivers an event to the app; returns whether it was consumed.
 	pub(crate) fn dispatch(&self, event: Event) -> bool {
 		let iv = self.ivars();
@@ -2627,6 +2670,9 @@ impl StencilView {
 			iv.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		if system::rebuilds_display_clock(&event) {
+			self.rebuild_clock();
+		}
 		let callback = crate::window_commands::Callback::enter();
 		// A page its WPE engine failed opens again, or moves to WKWebView:
 		// the app never hears of it.
@@ -2871,5 +2917,78 @@ pub(super) fn ns_text(object: &AnyObject) -> String {
 		string.to_string()
 	} else {
 		String::new()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::ptr::NonNull;
+
+	use block2::RcBlock;
+	use objc2::rc::autoreleasepool;
+	use objc2_foundation::NSDefaultRunLoopMode;
+
+	use super::*;
+
+	thread_local! {
+		static FRAME_PENDING: Cell<bool> = const { Cell::new(false) };
+		static DELIVERED_INTERVAL: Cell<Option<f64>> = const { Cell::new(None) };
+	}
+
+	#[test]
+	fn pending_timer_frame_survives_display_rate_changes() {
+		autoreleasepool(|_| {
+			let make_timer = |hz: f64| {
+				let interval = 1.0 / hz;
+				let tick = RcBlock::new(|timer: NonNull<NSTimer>| {
+					if FRAME_PENDING.replace(false) {
+						// SAFETY: the timer lives through its tick callback.
+						DELIVERED_INTERVAL.set(Some(unsafe { timer.as_ref() }.timeInterval()));
+					}
+				});
+				// SAFETY: the block has no captures.
+				let timer =
+					unsafe { NSTimer::timerWithTimeInterval_repeats_block(interval, true, &tick) };
+				Clock::timer(timer, interval)
+			};
+
+			let clock = make_timer(60.0);
+			clock.set_paused(false);
+			let Clock::Timer { timer, .. } = &clock else {
+				unreachable!()
+			};
+			// Park the tick so it cannot race the deadline check.
+			timer.setFireDate(&NSDate::dateWithTimeIntervalSinceNow(30.0));
+			let deadline = timer.fireDate().timeIntervalSinceReferenceDate();
+			let slot = RefCell::new(Some(clock));
+
+			FRAME_PENDING.with(|pending| {
+				pending.set(true);
+				Clock::rebuild(&slot, 60.0, pending, || make_timer(60.0));
+				{
+					let current = slot.borrow();
+					let Some(Clock::Timer { timer, .. }) = current.as_ref() else {
+						unreachable!()
+					};
+					assert_eq!(timer.fireDate().timeIntervalSinceReferenceDate(), deadline);
+				}
+				Clock::rebuild(&slot, 120.0, pending, || make_timer(120.0));
+			});
+
+			let run_loop = NSRunLoop::currentRunLoop();
+			let limit = NSDate::dateWithTimeIntervalSinceNow(1.0);
+			// SAFETY: an immutable Foundation constant.
+			let mode = unsafe { NSDefaultRunLoopMode };
+			while FRAME_PENDING.get() && NSDate::now().timeIntervalSinceDate(&limit) < 0.0 {
+				if !run_loop.runMode_beforeDate(mode, &limit) {
+					break;
+				}
+			}
+			slot.into_inner().unwrap().invalidate();
+			let interval = DELIVERED_INTERVAL
+				.take()
+				.expect("the pending frame did not fire");
+			assert!((interval - 1.0 / 120.0).abs() < 1e-6);
+		});
 	}
 }

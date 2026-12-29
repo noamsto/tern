@@ -7,6 +7,7 @@
 # tern.yml: change them together, then push the file to both profiles:
 #
 #     nsc github profile update --profile_id <id> --dockerfile tools/ci/namespace/Dockerfile
+#     nsc github profile rebuild-base-image --profile_id <id>
 #
 # Wait for both profiles' custom images to be ready before releasing. A
 # successful registry push precedes optimization and runner availability.
@@ -59,7 +60,7 @@ ENV HOME=/home/runner
 # proxies on every job's PATH.
 RUN set -eux; \
     curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain nightly-2026-12-13; \
-    "$HOME/.cargo/bin/rustup" component add --toolchain nightly-2026-12-13 rustfmt clippy rust-analyzer; \
+    "$HOME/.cargo/bin/rustup" component add --toolchain nightly-2026-12-13 rustfmt clippy rust-analyzer rust-src; \
     "$HOME/.cargo/bin/rustup" target add --toolchain nightly-2026-12-13 \
         aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios x86_64-pc-windows-msvc aarch64-pc-windows-msvc \
         x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-unknown-linux-gnu \

@@ -104,9 +104,22 @@ fn each_plain(nodes: &[Inline<'_>], f: &mut impl FnMut(&str)) {
 const KEPT: [&str; 4] = ["http", "https", "mailto", "file"];
 
 /// Whether a link to `href` is kept: `http:`, `https:`, `mailto:`, `file:`
-/// or no scheme at all.
+/// or no scheme at all. Rejects C0 control bytes and applies WHATWG URL
+/// preprocessing (trimming leading/trailing `<= 0x20` and stripping ASCII
+/// `\t`/`\n`/`\r`) before scheme inspection so obfuscated `javascript:` URLs
+/// cannot bypass the filter.
 pub fn allowed(href: &str) -> bool {
-	scheme(href).is_none_or(kept)
+	if href.bytes().any(|b| b <= 0x1f) {
+		return false;
+	}
+	let trimmed = href.trim_matches(|c: char| c <= ' ');
+	if let Some(colon) = trimmed.find(':') {
+		let prefix = &trimmed[..colon];
+		if !prefix.bytes().any(|b| matches!(b, b'/' | b'?' | b'#')) {
+			return is_scheme(prefix) && kept(prefix);
+		}
+	}
+	true
 }
 
 /// Whether links of `scheme` are always kept ([`KEPT`]).
@@ -1383,6 +1396,9 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	/// A bare file location (`src/foo.ts:42`, [`location`]) at `pos`, between
 	/// its boundaries: an in-app link to it (text inside another link).
 	fn bare_location(&mut self, pos: usize) -> Option<usize> {
+		if self.opts.skip_bare_locations {
+			return None;
+		}
 		let (loc, end) = location::bare(self.s, pos)?;
 		let text = self.content.cow(pos..end);
 		let href = Cow::Owned(loc.href(self.s));
@@ -1394,6 +1410,9 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	/// boundary (start, whitespace, `*`, `_`, `~`, `(`), trimmed of trailing
 	/// punctuation and quotes, unbalanced `)` and an entity-like `&name;`.
 	/// Inside link text it ends before `]`, so the enclosing link still closes.
+	///
+	/// Unlike GFM, it also ends before an unbalanced `)` that non-ASCII text
+	/// follows: Korean attaches particles to it (`PR(https://x/1)은`).
 	fn bare_url(&mut self, pos: usize) -> Option<usize> {
 		let b = &self.s.as_bytes()[pos..];
 		let www = starts_with_ci(b, "www.");
@@ -1414,8 +1433,27 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		}
 		let rest = &self.s[pos..];
 		let in_brackets = !self.brackets.is_empty();
+		// One pass, so unspaced text with many URLs stays linear. The trim
+		// below drops the unbalanced `)` it stops after.
+		let mut depth = 0usize;
+		let mut unbalanced = false;
 		let mut end = rest
-			.find(|c: char| c.is_whitespace() || c == '<' || (in_brackets && c == ']'))
+			.find(|c: char| {
+				if c.is_whitespace()
+					|| c == '<'
+					|| (in_brackets && c == ']')
+					|| (unbalanced && !c.is_ascii())
+				{
+					return true;
+				}
+				unbalanced = c == ')' && depth == 0;
+				match c {
+					'(' => depth += 1,
+					')' => depth = depth.saturating_sub(1),
+					_ => {},
+				}
+				false
+			})
 			.unwrap_or(rest.len());
 		let opens = xutf::UnitSet::new(b"(").count::<xutf::Utf8>(&rest.as_bytes()[..end]);
 		let mut closes = xutf::UnitSet::new(b")").count::<xutf::Utf8>(&rest.as_bytes()[..end]);

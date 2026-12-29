@@ -44,16 +44,17 @@
 //!   focuses it; a swipe left on either offers Park and Close
 //!   ([`super::phone_swipe`]), a long press on a tab its menu. As cards, each
 //!   tab shows its last picture instead ([`super::thumbs`]). Then New session,
-//!   Parked for later (while any are), Carly, Files and Settings, the list
-//!   running to the screen's foot. The Deck opens it; the scrim, Esc or
-//!   choosing a row closes it. At the focused pane's root a finger pulls it in
-//!   from the left edge (`#tn-ph-edge`; in a child page that edge pops the page
-//!   instead) and pushes it back out (a sideways drag on it or the scrim),
-//!   following 1:1; let go, it settles by how far it is out and how fast it
-//!   moved ([`FLING`]); cancellation keeps its prior open state. On Android,
-//!   the system owns its reserved Back edges: completing Back, after the
-//!   keyboard and other transients dismiss, closes the open drawer, else goes
-//!   up a level of a child page, else opens the drawer.
+//!   plugins' `sidebar.panel` mounts (`#tn-dw-panels`), Parked for later (while
+//!   any are), Carly, Files and Settings, the list running to the screen's
+//!   foot. The Deck opens it; the scrim, Esc or choosing a row closes it. At
+//!   the focused pane's root a finger pulls it in from the left edge
+//!   (`#tn-ph-edge`; in a child page that edge pops the page instead) and
+//!   pushes it back out (a sideways drag on it or the scrim), following 1:1;
+//!   let go, it settles by how far it is out and how fast it moved ([`FLING`]);
+//!   cancellation keeps its prior open state. On Android, the system owns its
+//!   reserved Back edges: completing Back, after the keyboard and other
+//!   transients dismiss, closes the open drawer, else goes up a level of a
+//!   child page, else opens the drawer.
 //! - **One pane at a time**: a split tab shows its focused pane over the whole
 //!   stage, as a zoom would (`stage`); the drawer reaches the others. The
 //!   parked panes' pile, which would cover a chat's composer, hides.
@@ -65,8 +66,9 @@
 //!   ([`stencil_kit::prefs::set_stacked`]): the pages as a list, each one
 //!   pushed with a back arrow.
 //!
-//! The bell and the settings sheet move into place when the shell comes and
-//! back when it goes ([`apply`]), so each keeps its one set of handlers.
+//! The bell, the settings sheet and plugins' sidebar mounts move into place
+//! when the shell comes and back when it goes ([`apply`]), so each keeps its
+//! one set of handlers.
 //!
 //! Wider than the shell, the client keeps the desktop layouts. An iPad sizes
 //! them for a finger (`html.tn-touch`, `styles/touch.css`); Android on a large
@@ -97,7 +99,11 @@ use stencil_ui::{
 };
 use stencil_window::grammar::{Grammar, OnOff};
 use tern_icons::Icon;
+#[cfg(native)]
+use tern_plugins::replica::slots::Slot;
 
+#[cfg(native)]
+use super::replica::mount::rehost;
 use super::{
 	Tern, account,
 	commands::Command,
@@ -329,6 +335,8 @@ struct Sheet {
 	spaces: Vec<Space>,
 	/// The current session's parked panes.
 	parked: usize,
+	/// Whether Carly can be asked ([`super::carly::offered`]).
+	carly:  bool,
 	/// Where Files opens (its row's line).
 	files:  Option<String>,
 	/// Its tabs show as cards.
@@ -612,6 +620,7 @@ pub fn mount(app: &mut Tern) {
 				<button class="dw-row dw-new tp-press" on:click={|doc, _| crate::view::defer(doc, |app| run(app, Command::NewSession))}>
 					<i:stack/><span class="lbl">{tr!("phone.shell.new_session")}</span>
 				</button>
+				<div id="tn-dw-panels" class="dw-panels"/>
 				<div class="dw-sep"/>
 				<button id="tn-dw-parked" class="dw-row tp-press" aria-haspopup="dialog"
 					on:click={|doc, _| crate::view::defer(doc, |app| {
@@ -620,7 +629,7 @@ pub fn mount(app: &mut Tern) {
 					})}>
 					<i:cards/><span class="lbl">{tr!("phone.shell.parked_for_later")}</span><span id="tn-dw-count" class="meta"/>
 				</button>
-				<button class="dw-row tp-press" on:click={|doc, _| crate::view::defer(doc, |app| run(app, Command::Carly))}>
+				<button id="tn-dw-carly" class="dw-row tp-press" on:click={|doc, _| crate::view::defer(doc, |app| run(app, Command::Carly))}>
 					<i:sparkle/><span class="lbl">{tr!("phone.shell.carly")}</span>
 				</button>
 				<button class="dw-row dw-files tp-press" on:click={|doc, _| crate::view::defer(doc, |app| run(app, Command::Files))}>
@@ -669,6 +678,7 @@ pub fn mount(app: &mut Tern) {
 	};
 	let mut hello_card = NodeId::default();
 	let mut scan = NodeId::default();
+	let mut demo = NodeId::default();
 	let hello = ui!(retain ui, panel =>
 		<section id="tn-hello" class="tn-hello" aria-labelledby="tn-hello-t" hidden>
 			<nav class="hl-nav" aria-label={tr!("phone.shell.connect")}>
@@ -707,11 +717,15 @@ pub fn mount(app: &mut Tern) {
 					<button class="btn hl-add hl-addr tp-press tp-btn" on:click={|doc, _| crate::view::defer(doc, |app| Command::AddRemoteHost.run(app))}>
 						<i:server/>{tr!("phone.shell.add_a_host_by_address")}
 					</button>
+					<button ref={&mut demo} class="btn quiet hl-add hl-demo tp-press tp-btn" on:click={|doc, _| crate::view::defer(doc, |app| Command::TryDemo.run(app))}>
+						{tr!("phone.shell.try_a_demo")}
+					</button>
 				</div>
 			</div>
 		</section>
 	);
 	ui.set_attr(scan, "hidden", !stencil_platform::camera::SUPPORTED);
+	ui.set_attr(demo, "hidden", !cfg!(unix));
 	ui.attach_component_sheets(hello, "tn-hello", &[PHONE, super::attention::ATTENTION]);
 	let (wait, _) = super::link::mount_cold(app, hello, hello_card);
 	app.ui.set_attr(wait, "id", "tn-hello-wait");
@@ -873,8 +887,9 @@ fn desk_wanted(app: &Tern) -> bool {
 
 /// Turns the shell on or off as the window's width and the client call for it.
 ///
-/// `html.tn-phone`, the bell into the top bar and the settings sheet over the
-/// whole window, or back. Runs before the views sync (they read [`on`]).
+/// `html.tn-phone`, the bell into the top bar, plugins' `sidebar.panel` mounts
+/// into the drawer and the settings sheet over the whole window, or back. Runs
+/// before the views sync (they read [`on`]).
 pub fn apply(app: &mut Tern) {
 	let desk = desk_wanted(app);
 	if desk != app.phone_ui.bar.desk {
@@ -923,6 +938,15 @@ pub fn apply(app: &mut Tern) {
 			let strip = tabbar::strip(app);
 			app.ui.append(strip, bell);
 		}
+	}
+	#[cfg(native)]
+	{
+		let panels = if on {
+			slot(&app.ui, "tn-dw-panels")
+		} else {
+			app.regions.sidebar
+		};
+		rehost(&mut app.ui, Slot::Sidebar, panels);
 	}
 	let sheet = prefs::root(app);
 	let to = if on { app.ui.body() } else { app.stage.root() };
@@ -1250,6 +1274,7 @@ fn sheet(app: &Tern) -> Sheet {
 		top,
 		spaces,
 		parked: s.park().len(),
+		carly: super::carly::offered(app),
 		files: super::files::phone::drawer_meta(app),
 		cards,
 	}
@@ -1269,7 +1294,7 @@ fn mark(s: &crate::session::Session, leaves: &[u64]) -> Option<Mark> {
 	};
 	let alert = leaves
 		.iter()
-		.filter_map(|&p| s.inbox.latest(p))
+		.filter_map(|&p| s.inbox.mark(p))
 		.min_by_key(rank);
 	let needs = |words: &str, tone| Some(Mark { words: words.to_owned(), tone, needs: true });
 	match alert {
@@ -1431,6 +1456,7 @@ fn sync_drawer(app: &mut Tern) {
 		</div>
 	);
 	ui.set_attr(slot(ui, "tn-dw-parked"), "hidden", next.parked == 0);
+	ui.set_attr(slot(ui, "tn-dw-carly"), "hidden", !next.carly);
 	ui.set_text(slot(ui, "tn-dw-count"), next.parked.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.set_text(slot(ui, "tn-dw-files"), next.files.as_deref().unwrap_or_default());
 }
@@ -1750,8 +1776,7 @@ fn show_tab(app: &mut Tern, index: usize) {
 fn new_tab_in(app: &mut Tern, id: u64) {
 	close(app);
 	app.session.switch_space(id);
-	app.session.new_tab();
-	app.render();
+	Command::NewTab.run(app);
 }
 
 /// Opens the drawer, or closes it when open.
@@ -2178,6 +2203,11 @@ pub enum Script {
 	/// the shell, the phone client there wears the desktop's sizes.
 	#[op("phone large [{on}]")]
 	Large(Option<OnOff>),
+	/// Opens the demo computer, as Try a demo does, and waits for its shell's
+	/// prompt.
+	#[cfg(unix)]
+	#[op("phone demo")]
+	Demo,
 	/// Makes the window's screen a foldable phone's opened up (bare: on), or
 	/// not: there, under 960 px either way, the phone client takes the shell
 	/// at any width.
@@ -2191,6 +2221,17 @@ pub enum Script {
 	Phone(Option<OnOff>),
 }
 
+/// Whether the demo computer shows, its shells at their prompts.
+#[cfg(all(native, unix))]
+fn demo_ready(app: &Tern) -> bool {
+	let id = app.session.current_host();
+	app.session
+		.host(id)
+		.is_some_and(|host| host.link.state == crate::session::hosts::HostState::Connected)
+		&& app.session.host_spec(id).is_some_and(|spec| spec.is_demo())
+		&& super::world::ready(app)
+}
+
 impl Script {
 	/// Runs it and settles.
 	#[cfg(native)]
@@ -2201,6 +2242,11 @@ impl Script {
 				app.session
 					.stage_host(address)
 					.map_err(CommandError::Failed)?;
+			},
+			#[cfg(unix)]
+			Self::Demo => {
+				Command::TryDemo.run(app);
+				return Ok(Settle::Until { done: demo_ready, then: 450.0 });
 			},
 			Self::Large(on) => app.phone_ui.bar.large = on.is_none_or(OnOff::on),
 			Self::Unfolded(on) => app.phone_ui.bar.unfolded = on.is_none_or(OnOff::on),

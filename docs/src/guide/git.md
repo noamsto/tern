@@ -7,7 +7,10 @@ three places:
   the focused block's checkout, beside it. It shows the commit graph,
   branches, a commit's details and diffs, and your working changes.
 - **The Files pane**'s Changes and Refs tabs, for the same work next to
-  your files ([Files and the Editor](files.md#the-files-pane)).
+  your files ([Files and the Editor](files.md#the-files-pane)). **Checkouts**
+  in Changes lists the repository's ovnfs checkouts with uncommitted changes
+  and their changed-file counts. Select one to review its changes without
+  moving the agent session.
 - **Review changes**: reviews the focused block's checkout's changes over
   the tab. A click on the branch widget does the same.
 
@@ -19,11 +22,12 @@ lenses](terminal.md#command-lenses).
 GitHub blocks show a github.com repository's pull requests, issues and
 Actions runs natively, each with its list. Run **List pull requests**,
 **List issues** or **List Actions runs** from the palette ⌘K for the
-focused block's repository (its `upstream` remote, else `origin`), or click
-any github.com link to a pull request, issue, list or run: in a terminal,
-an agent chat, Markdown or a file. ⌥-click opens the link where web links
-open instead; Settings › General › Links › Open GitHub pages in Tern turns
-this off.
+focused block's repository: a checkout's `upstream` remote, else `origin`,
+else its first other github.com remote. This works for panes on [remote
+hosts](remote.md) too. Or click any github.com link to a pull request,
+issue, list or run: in a terminal, an agent chat, Markdown or a file.
+⌥-click opens the link where web links open instead; Settings › General ›
+Links › Open GitHub pages in Tern turns this off.
 
 - **Pull requests**: the conversation (description, comments, reviews with
   their comments on the diff, commits and events), Commits, Checks and
@@ -44,9 +48,10 @@ corner, opens the page on GitHub in your browser. Pages that run (a run in
 progress, pending checks) refresh on their own.
 
 GitHub blocks talk to GitHub through the [GitHub CLI](https://cli.github.com)
-on this machine, as you: install it and sign in with `gh auth login` (a
-block that finds it signed out offers to). Phones and browser tabs open
-GitHub pages in the browser.
+on the computer running the Tern window, for panes on remote hosts too.
+Install it and sign in there with `gh auth login` (a block that finds it
+signed out offers to). Phones and browser tabs open GitHub pages in the
+browser.
 
 ## Moving around
 
@@ -58,6 +63,7 @@ In a git block or the Files pane's git tabs:
 | ⌥↓ ⌥↑ (also ⌃↓ ⌃↑) | Next and previous hunk |
 | ] [ | Next and previous file |
 | Space | Peek at the selected commit or file |
+| Enter | Click the plugin's note the line cursor is on, in Review changes |
 | z, ⇧z | Show more context, or all of it |
 | w | Wrap lines, or select the working tree |
 | e | Edit the file |

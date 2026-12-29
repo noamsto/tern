@@ -95,9 +95,10 @@ pub use self::{
 		DeferredInput, Inbox, Link, SYNC_TIMEOUT, ScreenSummary, Sight, SurfaceClock, Tee, Terminal,
 	},
 	screen::{
-		Block, Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,
-		ExtraCursorColor, HistoryParts, Lead, MAX_MARK_GROUP, Marker, MarkerClick, Run, Screen,
-		SearchSnapshot, SelectionMode, Shown, TmuxControl, has_rtl, join_history, split_history,
+		Block, Capture, CaptureFormat, CellUrl, CommandBlock, CommandOutput, Corrupt, CursorShape,
+		ExtraCursor, ExtraCursorColor, HistoryParts, Lead, MAX_MARK_GROUP, Marker, MarkerClick,
+		OutputFold, Run, Screen, SearchSnapshot, SelectionMode, Shown, TmuxControl, has_rtl,
+		join_history, split_history, web_url,
 	},
 	surface::{
 		Blob, ChunkMeta, ChunkSearchHit, ComposerDraft, DEFAULT_BLOCKS_PER_CHUNK, DecodedChunk,

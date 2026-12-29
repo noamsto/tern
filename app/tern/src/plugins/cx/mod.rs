@@ -230,7 +230,7 @@ fn space<'scope>(
 		"db" => expiring(lua, scope, db::DbCx { app }),
 		"settings" => expiring(lua, scope, settings::SettingsCx { app }),
 		#[cfg(desktop)]
-		"git" => expiring(lua, scope, git::GitCx { app }),
+		"git" => expiring(lua, scope, git::GitCx { app, caller }),
 		"notebook" => expiring(lua, scope, notebook::NotebookCx { app }),
 		"screen" => expiring(lua, scope, screen::ScreenCx { app }),
 		"actions" => expiring(lua, scope, actions::ActionsCx { app }),

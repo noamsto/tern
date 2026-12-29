@@ -294,6 +294,57 @@ fn alternate_screen_restores_the_main_screen() {
 }
 
 #[test]
+fn counting_prompts_leaves_cold_scrollback_packed() {
+	let config = Config { scrollback_lines: 1025, ..Config::default() };
+	let mut s = Screen::with_config(24, 3, config.clone());
+	for row in 0..1050 {
+		if row != 0 {
+			s.feed(b"\r\n");
+		}
+		// An evicted prompt, two cold ones (one on the trimmed page),
+		// one in the hot tail and one on the grid.
+		if matches!(row, 0 | 50 | 500 | 1040 | 1049) {
+			s.feed(b"\x1b]133;A\x07");
+		}
+		s.feed(b"line");
+	}
+	assert_eq!(s.history_len(), 1025);
+	let history = s.save_history();
+	let mut restored = Screen::restore(&s.save(), config).expect("screen");
+	restored.restore_history(&history).expect("history");
+	for (screen, expected_first_unpacks) in
+		[(&s, 1), (&restored, restored.scroll.history.cold_pages())]
+	{
+		let before = screen.history_bytes();
+		let unpacks = super::scrollback::unpack_count();
+		assert_eq!(screen.prompt_starts(), 4);
+		assert_eq!(super::scrollback::unpack_count() - unpacks, expected_first_unpacks);
+		assert_eq!(screen.history_bytes(), before);
+		// Second count hits the per-page and trimmed-front caches with zero
+		// decodes.
+		let unpacks = super::scrollback::unpack_count();
+		assert_eq!(screen.prompt_starts(), 4);
+		assert_eq!(super::scrollback::unpack_count() - unpacks, 0);
+		assert_eq!(screen.history_bytes(), before);
+	}
+	// Interactive resize parks older cold pages in deferred_history; prompts
+	// there still count without unpacking them.
+	restored.resize_interactive(20, 3);
+	assert!(restored.has_deferred_reflow());
+	let before_deferred = restored.history_bytes();
+	let unpacks = super::scrollback::unpack_count();
+	assert_eq!(restored.prompt_starts(), 4);
+	assert_eq!(super::scrollback::unpack_count() - unpacks, 0);
+	assert_eq!(restored.history_bytes(), before_deferred);
+	// A change on an open page takes precedence over its packed count, and
+	// survives sealing back to cold.
+	s.scroll.history.get_mut(300).expect("cold line").prompt = Prompt::Start;
+	assert_eq!(s.prompt_starts(), 5);
+	s.scroll.history.trim_open();
+	assert_eq!(s.prompt_starts(), 5);
+}
+
+#[test]
 fn only_renumbering_the_scrollback_moves_its_generation() {
 	let mut s = Screen::with_config(20, 4, Config { scrollback_lines: 100, ..Config::default() });
 	let feed = |s: &mut Screen, lines: std::ops::Range<u32>| {
@@ -577,6 +628,92 @@ fn resize_keeps_the_cursor_row_and_pushes_cut_rows_to_history() {
 	s.resize(6, 2);
 	assert_eq!(rows(&s), ["a", ""]);
 	assert_eq!(s.history_len(), 0);
+}
+
+#[test]
+fn resizing_in_the_alternate_screen_does_not_spill_main_content() {
+	// Height-only shrink while the alternate screen's cursor sits on a blank
+	// row below the stashed main screen's content.
+	let mut s = screen(10, 6, "shell 0\r\nshell 1");
+	s.feed(b"\x1b[?1049h\x1b[6;1H");
+	s.resize(10, 4);
+	s.feed(b"\x1b[?1049l");
+	assert_eq!(s.history_len(), 0);
+	assert_eq!(rows(&s), ["shell 0", "shell 1", "", ""]);
+	assert_eq!(s.cursor(), Some((1, 7)));
+
+	// Full rewrap (width + height) with the same alternate-screen cursor.
+	let mut s = screen(10, 6, "shell 0\r\nshell 1");
+	s.feed(b"\x1b[?1049h\x1b[6;1H");
+	s.resize(8, 4);
+	s.feed(b"\x1b[?1049l");
+	assert_eq!(s.history_len(), 0);
+	assert_eq!(rows(&s), ["shell 0", "shell 1", "", ""]);
+	assert_eq!(s.cursor(), Some((1, 7)));
+
+	// `?1047h` switches without saving the main cursor.
+	let mut s = screen(10, 6, "shell 0\r\nshell 1\x1b[?1047h\x1b[6;1H");
+	s.resize(10, 4);
+	s.feed(b"\x1b[?1047l");
+	assert_eq!(s.history_len(), 0);
+	assert_eq!(rows(&s), ["shell 0", "shell 1", "", ""]);
+
+	// A saved main cursor on a blank row still preserves that row.
+	let mut s = screen(10, 6, "shell 0\r\n\r\n\x1b[?1049h\x1b[1;1H");
+	s.resize(10, 4);
+	s.feed(b"\x1b[?1049l");
+	assert_eq!(s.history_len(), 0);
+	assert_eq!(s.cursor(), Some((2, 0)));
+}
+
+#[test]
+fn resize_shorter_keeps_the_cursor_and_savepoint_on_the_first_retained_line() {
+	let mut s = screen(10, 6, "line0\r\nline1\r\nline2\r\nline3\r\nline4\r\nline5");
+	s.feed(b"\x1b[3;2H\x1b7");
+	s.resize(10, 4);
+	assert_eq!(s.history_len(), 2);
+	assert_eq!(text(&s, 0), "line2");
+	assert_eq!(s.cursor(), Some((0, 1)));
+	s.feed(b"\x1b[4;1H\x1b8");
+	assert_eq!(s.cursor(), Some((0, 1)));
+}
+
+#[test]
+fn resize_narrower_tracks_the_cursor_after_wrapped_rows_spill() {
+	let mut s = screen(10, 4, "1234567890\r\nABCD\r\nEFGH\x1b[2;3H");
+	s.resize(4, 4);
+	assert_eq!(rows(&s), ["5678", "90", "ABCD", "EFGH"]);
+	assert_eq!(s.cursor(), Some((2, 2)));
+}
+
+#[test]
+fn narrowing_does_not_replace_wrapped_output_with_history() {
+	let mut s = numbered();
+	s.feed("\rab世\x1b[2;1H".as_bytes());
+	s.resize(3, 3);
+	assert_eq!(rows(&s), ["7", "ab", "世"]);
+	assert_eq!(s.cursor(), Some((0, 0)));
+	s.resize(3, 4);
+	assert_eq!(rows(&s), ["6", "7", "ab", "世"]);
+	assert_eq!(s.cursor(), Some((1, 0)));
+}
+
+#[test]
+fn resize_keeps_input_on_the_cursor_row_when_the_prompt_start_spills() {
+	let mut s = screen(10, 6, "\x1b[6;1H\x1b7\x1b[Hone\r\n\x1b]133;A\x07top\r\n$ x");
+	s.resize(10, 4);
+	s.feed(b"!");
+	assert_eq!(rows(&s), ["top", "$ x!", "", ""]);
+	assert_eq!(s.prompt_mark(0), Prompt::Start);
+}
+
+#[test]
+fn resize_restores_the_prompt_above_a_saved_blank_row() {
+	let mut s = screen(10, 6, "\x1b[6;1H\x1b7\x1b[Hone\r\ntwo\r\n\x1b]133;A\x07top\r\n$ x");
+	s.resize(10, 4);
+	assert_eq!(rows(&s), ["top", "$ x", "", ""]);
+	assert_eq!(s.cursor(), Some((1, 3)));
+	assert_eq!(s.prompt_mark(0), Prompt::Start);
 }
 
 #[test]

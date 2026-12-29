@@ -241,6 +241,44 @@ fn a_program_exiting_after_pty_eof_wakes_the_terminal_again() {
 	let _ = child.wait();
 }
 
+/// The host pumps only when woken, and a silent program wakes it no more:
+/// the scrollback pages still packing after its last output or a resize do.
+#[test]
+fn a_program_gone_quiet_has_its_packed_scrollback_collected() {
+	let (wake, wakes) = flume::unbounded();
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", "exec cat"],
+		&std::env::temp_dir(),
+		80,
+		8,
+		stencil_thread::Wake::Channel(wake),
+	)
+	.expect("spawn /bin/sh");
+	let mut text = String::new();
+	for n in 0..1000 {
+		let _ = write!(text, "line {n}\r\n");
+	}
+	let Backend::Pty(local) = &term.backend else {
+		panic!("a local program")
+	};
+	local.out().inject(text.as_bytes());
+	let deadline = Instant::now() + Duration::from_secs(30);
+	while term.screen().history_len() == 0 || !term.screen().history_collected() {
+		wakes
+			.recv_deadline(deadline)
+			.expect("the last pack job wakes the host");
+		term.pump();
+	}
+	term.resize(40, 8);
+	while !term.screen().history_collected() {
+		wakes
+			.recv_deadline(deadline)
+			.expect("the last page rewrapped wakes the host");
+		term.pump();
+	}
+}
+
 #[test]
 fn adoption_requires_a_positive_process_id() {
 	let (master, _slave) = spawn::open(80, 5).expect("a PTY");
@@ -990,6 +1028,18 @@ fn paste_is_bracketed_when_the_program_asks() {
 	term.paste("hi", vec![(String::from("image/png"), vec![0x89])]);
 	assert!(
 		wait_for_text(&mut term, "^[[200~hi^[[201~", Duration::from_secs(10)),
+		"{}",
+		screen_text(&term)
+	);
+}
+
+#[test]
+fn a_pasted_host_event_is_text_and_arrives_whole() {
+	let mut term = echo_back("printf 'ready';", 80);
+	assert!(wait_for_text(&mut term, "ready", Duration::from_secs(10)));
+	term.paste("a\x1b_tsp;e;{\"ev\":\"ack\",\"sf\":\"s:1\"}\x1b\\b", Vec::new());
+	assert!(
+		wait_for_text(&mut term, "{\"ev\":\"ack\",\"sf\":\"s:1\"}", Duration::from_secs(10)),
 		"{}",
 		screen_text(&term)
 	);
@@ -2757,12 +2807,18 @@ fn shell_integration_resume_gets_the_terminal_under_p10k_instant_prompt() {
 }
 
 #[test]
-fn shell_integration_resume_file_emits_command_lifecycle_in_bash_and_zsh() {
-	for (name, program, has_theme_hook) in [("bash", "/bin/bash", false), ("zsh", "/bin/zsh", true)]
-	{
-		if !Path::new(program).exists() {
+fn shell_integration_resume_file_emits_command_lifecycle() {
+	let fish = std::env::var_os("PATH")
+		.and_then(|path| stencil_os::path::which("fish", &path, None))
+		.map(|fish| fish.to_string_lossy().into_owned());
+	for (name, program, has_theme_hook) in [
+		("bash", Some("/bin/bash"), false),
+		("zsh", Some("/bin/zsh"), true),
+		("fish", fish.as_deref(), false),
+	] {
+		let Some(program) = program.filter(|program| Path::new(program).exists()) else {
 			continue;
-		}
+		};
 		let fixture =
 			std::env::temp_dir().join(format!("tern-resume-lifecycle-{name}-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&fixture);
@@ -2813,7 +2869,7 @@ fn shell_integration_resume_file_emits_command_lifecycle_in_bash_and_zsh() {
 			term.pump();
 			for event in term.events() {
 				match event {
-					crate::Event::CommandStarted { cmdline } => started.push(cmdline),
+					crate::Event::CommandStarted { cmdline, .. } => started.push(cmdline),
 					crate::Event::CommandFinished { exit_status } => finished.push(exit_status),
 					_ => {},
 				}

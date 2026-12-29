@@ -15,6 +15,7 @@
       systems = [
         "x86_64-linux"
         "aarch64-linux"
+        "aarch64-darwin"
       ];
       eachSystem =
         f:
@@ -58,24 +59,29 @@
           '';
         in
         {
-          default = pkgs.mkShell {
-            packages = [
-              (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
-              nextest
-              pkgs.cmake
-              pkgs.just
-              pkgs.pkg-config
-              pkgs.python3
-            ];
-
-            # Opened at run time (dlopen), so nothing links them into the binary.
-            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
-              pkgs.libGL
-              pkgs.libxkbcommon
-              pkgs.vulkan-loader
-              pkgs.wayland
-            ];
-          };
+          default = pkgs.mkShell (
+            {
+              packages = [
+                (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
+                (if pkgs.stdenv.hostPlatform.isLinux then nextest else pkgs.cargo-nextest)
+                # Tests start bash from PATH; mkShell's own has no completion.
+                pkgs.bashInteractive
+                pkgs.cmake
+                pkgs.just
+                pkgs.pkg-config
+                pkgs.python3
+              ];
+            }
+            // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+              # Opened at run time (dlopen), so nothing links them into the binary.
+              LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
+                pkgs.libGL
+                pkgs.libxkbcommon
+                pkgs.vulkan-loader
+                pkgs.wayland
+              ];
+            }
+          );
         }
       );
 
