@@ -225,6 +225,8 @@ impl Screen {
 		} else {
 			match which {
 				4 => set(self.modes.insert),
+				// Until the program says: what the host's automatic setting does.
+				8 => set(self.modes.bidi.unwrap_or_else(|| !self.alt_screen())),
 				20 => set(self.modes.newline),
 				_ => 0,
 			}
@@ -571,6 +573,9 @@ mod tests {
 		assert_eq!(replies(&mut s, "\x1b[?1h\x1b[?1$p"), b"\x1b[?1;1$y");
 		assert_eq!(replies(&mut s, "\x1b[4$p\x1b[20$p"), b"\x1b[4;2$y\x1b[20;2$y");
 		assert_eq!(replies(&mut s, "\x1b[4h\x1b[4$p"), b"\x1b[4;1$y");
+		assert_eq!(replies(&mut s, "\x1b[8$p"), b"\x1b[8;1$y");
+		assert_eq!(replies(&mut s, "\x1b[8l\x1b[8$p"), b"\x1b[8;2$y");
+		assert_eq!(replies(&mut s, "\x1b[!p\x1b[8$p"), b"\x1b[8;1$y", "a soft reset");
 		assert_eq!(replies(&mut s, "\x1b[?12$p\x1b[?4$p"), b"\x1b[?12;0$y\x1b[?4;0$y");
 		assert_eq!(replies(&mut s, "\x1b[?1049h\x1b[?1049$p"), b"\x1b[?1049;1$y");
 		assert_eq!(replies(&mut s, "\x1b[?1049l\x1b[?1049$p"), b"\x1b[?1049;2$y");

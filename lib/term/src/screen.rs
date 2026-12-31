@@ -200,6 +200,13 @@ struct Modes {
 	/// screen of its own between the program and this one
 	/// ([`Screen::behind_conpty`]). A reset keeps it: the `ConPTY` stays.
 	win32_input:       bool,
+	/// BDSM (8): who orders right-to-left text, the terminal (set) or the
+	/// program (reset); `None` until the program says, for the host to pick
+	/// ([`Shown::bidi`]). The alternate screen starts with the main screen's.
+	bidi:              Option<bool>,
+	/// The main screen's `bidi` while the alternate one is active, so what a
+	/// full-screen program says ends with it.
+	main_bidi:         Option<bool>,
 	/// Local-navigation mode for frozen/hibernated mirrors: suppresses host
 	/// reports and mouse reporting so the view scrolls locally.
 	local_navigation:  bool,
@@ -231,6 +238,8 @@ impl Default for Modes {
 			decsace:           false,
 			modify_other_keys: 0,
 			win32_input:       false,
+			bidi:              None,
+			main_bidi:         None,
 			local_navigation:  false,
 		}
 	}
