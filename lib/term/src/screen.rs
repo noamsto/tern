@@ -647,6 +647,9 @@ struct ShellInput {
 	/// Whether pastes were announced (?5522). Left on, every paste reaches
 	/// the shell as OSC 5522 packets, which it types out.
 	paste_events: bool,
+	/// The main screen's [`Modes::bidi`]. Left at `CSI 8 l`, everything after
+	/// shows its right-to-left text backwards.
+	bidi:         Option<bool>,
 }
 
 /// What the shell integration reports: directory, user variables, OSC 133

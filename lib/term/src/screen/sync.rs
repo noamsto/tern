@@ -511,7 +511,9 @@ impl Shown<'_> {
 	/// Who the program that drew what shows said orders its right-to-left
 	/// text (BDSM, `CSI 8 h` and `CSI 8 l`): the terminal (`true`), which
 	/// moves it into reading order, or the program itself (`false`). `None`
-	/// when it did not say. The cells hold what was printed either way.
+	/// when it did not say. The cells hold what was printed either way, and the
+	/// answer is for the whole view: rows printed before the program said, and
+	/// the scrollback, follow it too.
 	#[must_use]
 	pub const fn bidi(&self) -> Option<bool> {
 		match self.frozen {

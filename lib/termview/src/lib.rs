@@ -843,10 +843,10 @@ pub enum Scrollbar {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BidiMode {
 	/// Main-screen rows reorder; alternate-screen programs keep their drawn
-	/// order.
+	/// order. A program can choose otherwise.
 	#[default]
 	Auto,
-	/// Every row reorders.
+	/// Every row reorders, unless the program orders its own text.
 	Always,
 	/// No row reorders.
 	Off,
