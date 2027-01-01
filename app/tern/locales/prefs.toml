@@ -70267,3 +70267,27 @@ en = "Stash changes for interactive rebase"
 
 [prefs.git.auto_stash_on_rebase_hint]
 en = "Turns the option on in each new interactive rebase plan."
+
+[prefs.pages.hints]
+en = "Hints"
+
+[prefs.pages.hint_position]
+en = "Label position"
+
+[prefs.pages.hint_position_hint]
+en = "Which letters of a link, path or match its label covers when Show hints runs."
+
+[prefs.pages.hint_position_start]
+en = "Start"
+
+[prefs.pages.hint_position_end]
+en = "End"
+
+[prefs.pages.hint_label_colors]
+en = "Label colors"
+
+[prefs.pages.hint_highlight]
+en = "Highlight color"
+
+[prefs.pages.hint_highlight_hint]
+en = "Tints the text a label stands for, as #rrggbb. Empty keeps the theme's."

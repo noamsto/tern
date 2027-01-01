@@ -3195,6 +3195,18 @@ vi = "Thu phóng khối"
 zh-Hans = "放大块"
 zh-Hant = "放大區塊"
 
+[core.commands.show_hints]
+en = "Show hints"
+
+[core.command_keywords.show_hints]
+en = "link hints quick select fingers copy open url path hash labels"
+
+[core.hints.nothing_in_view]
+en = "Nothing to copy or open in view"
+
+[core.hints.pattern_does_not_parse]
+en = "A hint pattern in settings.json does not parse"
+
 [core.commands.broadcast_input]
 en = "Broadcast input"
 ar = "بث الإدخال"

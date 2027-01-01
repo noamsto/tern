@@ -14,7 +14,11 @@ use tern_icons::Icon;
 
 #[cfg(native)]
 use super::At;
-use super::{TernPrefsModel, kit};
+use super::{
+	TernPrefsModel,
+	databases::{color, colors},
+	kit,
+};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use crate::{firstrun::Integration, settings::Renderer, view::hangs};
 use crate::{
@@ -802,6 +806,48 @@ fn integrate(app: &Tern, how: Integration) {
 	}
 }
 
+/// The labels of **Show hints**, which phones don't have.
+fn hints(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &tr!("prefs.pages.hints"));
+	segmented(
+		doc,
+		prefs,
+		model,
+		sec,
+		&tr!("prefs.pages.hint_position"),
+		&tr!("prefs.pages.hint_position_hint"),
+		&[
+			(settings::HintPosition::Start, &tr!("prefs.pages.hint_position_start")),
+			(settings::HintPosition::End, &tr!("prefs.pages.hint_position_end")),
+		],
+		|s| s.hints.position,
+		|s, v| s.hints.position = v,
+	);
+	colors(
+		doc,
+		prefs,
+		model,
+		sec,
+		("prefs.pages.hint_label_colors", "prefs.pages.hint_label_colors"),
+		[
+			(|s| s.hints.label_text.clone(), |s, v| s.hints.label_text = v),
+			(|s| s.hints.label_background.clone(), |s, v| s.hints.label_background = v),
+		],
+	);
+	let label = tr!("prefs.pages.hint_highlight");
+	let ctl = row(doc, prefs, sec, &label, &tr!("prefs.pages.hint_highlight_hint"));
+	color(
+		doc,
+		prefs,
+		model,
+		ctl,
+		&label,
+		&tr!("prefs.databases.theme"),
+		|s| s.hints.highlight.clone(),
+		|s, v| s.hints.highlight = v,
+	);
+}
+
 /// Terminal: scrolling, native program surfaces, command output and
 /// completion, the native prompt and its style, what programs may do and
 /// what pasting confirms, and the built-in profile.
@@ -938,6 +984,9 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		|s| s.scrollback_target,
 		|s, v| s.scrollback_target = v,
 	);
+	if !model.phone {
+		hints(doc, prefs, model);
+	}
 
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.pages.programs"));
 	switch(

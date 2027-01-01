@@ -89,6 +89,8 @@ use crate::{
 	settings::LinkClick,
 };
 
+pub(in crate::view) mod hints;
+
 pub(in crate::view) fn install(app: &mut Tern) {
 	// Remote paths are asked of the Files service: its answers wake it.
 	app.subscribe(app.stage.root(), &[Capability::Termlinks, Capability::Files], poll);
@@ -614,7 +616,8 @@ fn answered(app: &mut Tern) {
 			}
 		}
 	}
-	if phone::on(app) {
+	if phone::on(app) || hints::pending(&app.ui) {
+		// Hints wait for the missing paths' answers too.
 		fit(app);
 	} else if !app.links.held && app.links.target.pane.is_none() && app.links.armed.is_none() {
 		// A negative answer may have arrived after the pointer left.
@@ -1059,11 +1062,13 @@ fn wrapped_span(screen: &Screen, row: u16) -> (u16, u16) {
 }
 
 /// Whether a check is under way for the link under the pointer, or for a
-/// path the phone would mark (scenarios wait for the answers).
+/// path the phone would mark or a hint label (scenarios wait for the
+/// answers).
 pub fn pending(app: &Tern) -> bool {
 	let links = &app.links;
 	let t = &links.target;
-	(t.pane.is_some() && t.place.is_none() && links.exists.get(t.host, &t.path).is_none())
+	hints::pending(&app.ui)
+		|| (t.pane.is_some() && t.place.is_none() && links.exists.get(t.host, &t.path).is_none())
 		|| links
 			.armed
 			.as_ref()
@@ -1159,17 +1164,16 @@ impl PaneMarks {
 			if !mark.eligible(&self.marks, exists) {
 				continue;
 			}
-			match &mark.link {
-				Link::Path { file, .. } => match exists.get(file.host, &file.path) {
-					Some(Kind::File | Kind::Dir) => {},
-					Some(Kind::Missing) => continue,
-					None => {
-						self.waiting = true;
-						continue;
-					},
+			match mark.link.found(exists) {
+				Some(true) => {},
+				Some(false) => continue,
+				None => {
+					self.waiting = true;
+					continue;
 				},
-				Link::Id(id) if !live(*id) => continue,
-				Link::Id(_) | Link::Url { .. } => {},
+			}
+			if matches!(mark.link, Link::Id(id) if !live(id)) {
+				continue;
 			}
 			let width = u32::from(mark.width.max(1));
 			let mut at = mark.start;
@@ -1199,7 +1203,7 @@ impl PaneMarks {
 }
 
 /// The viewport rect of `cols` cells from column `col` of visible row `row`.
-fn cells(ui: &mut Document, grid: &Grid, row: u16, col: u32, cols: u32) -> Option<Rect> {
+fn cells(ui: &Document, grid: &Grid, row: u16, col: u32, cols: u32) -> Option<Rect> {
 	grid.cell_rect(ui, row, u16::try_from(col).ok()?, u16::try_from(cols).ok()?)
 }
 
@@ -1227,6 +1231,7 @@ fn layer_of(app: &Tern, pane: u64) -> Option<NodeId> {
 /// Lay out the visible links after the grid follows its viewport. Parsing
 /// depends only on terminal text and scrolling, not on this frame's geometry.
 pub fn fit(app: &mut Tern) {
+	hints::fit(app);
 	if !phone::on(app) {
 		update(app);
 		return;
@@ -1280,20 +1285,7 @@ pub fn fit(app: &mut Tern) {
 			}
 			m.cwd.clone_from(&pane.dir.path);
 		}
-		for mark in &m.marks {
-			if mark.eligible(&m.marks, &links.exists)
-				&& let Link::Path { file, .. } = &mark.link
-				&& links.exists.get(host, &file.path).is_none()
-			{
-				#[cfg(native)]
-				if !links.exists.started() {
-					links.exists.start(session.waker_for(Capability::Termlinks));
-				}
-				links.exists.ask(host, &file.path, |path| {
-					files.stat(&FileRef { host, path: path.to_path_buf() })
-				});
-			}
-		}
+		ask_paths(&m.marks, &mut links.exists, session, files);
 		if !m.marks.is_empty() || parsed {
 			let live = |id| Place::live(session, host, id).is_some();
 			handle.with_grid(ui, |grid, ui| m.place(ui, grid, &links.exists, live, offset));
@@ -1343,12 +1335,52 @@ fn segments(ui: &mut Document, layer: NodeId, body: Rect, marks: &PaneMarks) {
 /// one owning it: a chat's transcript and composer show where the rows'
 /// text would).
 fn marked(screen: &Screen) -> bool {
-	!screen.alt_screen()
-		&& !screen.mouse_reporting()
-		&& screen.surfaces().live().is_none_or(|s| {
-			s.mode() != SurfaceMode::Screen
-				&& !(s.mode() == SurfaceMode::Inline && s.state() == SurfaceState::Live)
-		})
+	!screen.alt_screen() && !screen.mouse_reporting() && grid_shows(screen)
+}
+
+/// Whether the grid's rows show, with no surface standing over them.
+fn grid_shows(screen: &Screen) -> bool {
+	screen.surfaces().live().is_none_or(|s| {
+		s.mode() != SurfaceMode::Screen
+			&& !(s.mode() == SurfaceMode::Inline && s.state() == SurfaceState::Live)
+	})
+}
+
+/// Asks the paths' host whether they exist, a wider path before the ones
+/// inside it.
+fn ask_paths(
+	marks: &[Mark],
+	exists: &mut pathlink::Exists,
+	session: &crate::session::Session,
+	files: &mut file::Files,
+) {
+	for mark in marks {
+		if let Link::Path { file, .. } = &mark.link
+			&& mark.eligible(marks, exists)
+			&& mark.link.found(exists).is_none()
+		{
+			#[cfg(native)]
+			if !exists.started() {
+				exists.start(session.waker_for(Capability::Termlinks));
+			}
+			exists.ask(file.host, &file.path, |path| {
+				files.stat(&FileRef { host: file.host, path: path.to_path_buf() })
+			});
+		}
+	}
+}
+
+impl Link {
+	/// Whether it leads somewhere, as far as its path goes; `None` until the
+	/// path is known.
+	fn found(&self, exists: &pathlink::Exists) -> Option<bool> {
+		match self {
+			Self::Path { file, .. } => exists
+				.get(file.host, &file.path)
+				.map(|kind| kind != Kind::Missing),
+			Self::Url { .. } | Self::Id(_) => Some(true),
+		}
+	}
 }
 
 impl Mark {

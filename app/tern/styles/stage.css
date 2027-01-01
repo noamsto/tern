@@ -275,6 +275,29 @@
 		cursor: default;
 	}
 
+	/* the labels of termlinks/hints.rs over the cells they stand for, which a tint marks */
+	.tn-hints {
+		position: absolute;
+		inset: 0;
+		z-index: 4;
+		overflow: hidden;
+		pointer-events: none;
+		> span {
+			position: absolute;
+			border-radius: 2px;
+			background: var(--hint-tint, color-mix(in srgb, var(--accent) 24%, transparent));
+			&.label {
+				background: var(--hint-bg, var(--t1));
+				color: var(--hint-fg, var(--bg-3));
+				font-family: var(--sans);
+				font-weight: 650;
+				text-align: center;
+				text-box: trim-both cap alphabetic;
+				align-content: center;
+			}
+		}
+	}
+
 	.tn-pane > .tn-body > .tv {
 		object-fit: cover;
 	}

@@ -179,6 +179,36 @@ impl TerminalBidi {
 	}
 }
 
+/// Which letters of its text a hint's label covers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HintPosition {
+	/// The first.
+	#[default]
+	Start,
+	/// The last.
+	End,
+}
+
+/// The labels over a terminal's text (`view::termlinks::hints`). Colors are
+/// `#rrggbb`; `None` keeps the theme's.
+#[settings]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HintSettings {
+	/// Regular expressions whose matches get a label too, before the built-in
+	/// ones; a group named `match` picks the part to copy.
+	pub patterns:         Vec<String>,
+	/// Where a label stands on its text.
+	pub position:         HintPosition,
+	/// The labels' letters.
+	pub label_text:       Option<String>,
+	/// The labels' background.
+	pub label_background: Option<String>,
+	/// The tint over the text a label stands for.
+	pub highlight:        Option<String>,
+}
+
 /// Whether programs in panes may use a capability, kitty's `yes`/`ask`/`no`
 /// option values.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

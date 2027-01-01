@@ -2073,6 +2073,9 @@ impl Doc for Tern {
 			// for it any longer.
 			self.input.paste_held = None;
 		}
+		if super::termlinks::hints::takes(self, event) {
+			return true;
+		}
 		// A screen block's grabbed pointer: its motion, presses and scrolls
 		// are the host's.
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -2192,6 +2195,7 @@ impl Doc for Tern {
 			// Keys and buttons held on screens' hosts let go.
 			super::screen::window_blurred(self);
 			super::stage::window_blurred(self);
+			super::termlinks::hints::window_blurred(self);
 			// ⌥'s release goes to whichever window has focus now, as does
 			// a tap's.
 			tabbar::hold_numbers(self, false);
@@ -2219,6 +2223,9 @@ impl Doc for Tern {
 	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
 		self.stage.reclaim_terms(&mut self.session);
 		self.drain_deferred();
+		if super::termlinks::hints::active(&self.ui) {
+			return true;
+		}
 		// The system clipboard waits on the app that copied: what reads more
 		// than the text reads it off the UI thread ([`read_paste`]); a grid's
 		// and a draft's paste take their own routes there.

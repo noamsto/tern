@@ -374,6 +374,14 @@ pub enum Command {
 	/// tab's other terminals too, or stop ([`super::broadcast`]).
 	#[key(label = "core.commands.broadcast_input", icon = Icon::Broadcast)]
 	BroadcastInput,
+	/// Label the links, paths and patterns in the focused terminal's view, to
+	/// copy or open one by typing its label ([`super::termlinks::hints`]).
+	#[key(
+		label = "core.commands.show_hints",
+		icon = Icon::Link,
+		keywords = "core.command_keywords.show_hints",
+	)]
+	ShowHints,
 	/// Even out the active tab's splits.
 	#[key(label = "core.commands.equalize", icon = Icon::Split)]
 	Equalize,
@@ -1785,6 +1793,7 @@ impl Command {
 		match self {
 			Self::SetSessionStartFolder => !super::phone::on(app),
 			Self::BroadcastInput => super::broadcast::available(app),
+			Self::ShowHints => super::termlinks::hints::available(app),
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
 				super::carly::offered(app)
 			},
@@ -2429,6 +2438,10 @@ impl Command {
 				if !super::tabbar::close_picked(app) {
 					super::guard::close_or_window(app, tab);
 				}
+				return;
+			},
+			Self::ShowHints => {
+				super::termlinks::hints::start(app);
 				return;
 			},
 			Self::BroadcastInput => {

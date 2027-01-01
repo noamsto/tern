@@ -314,4 +314,6 @@ const TMUX: &[(&str, &str)] = &[
 	("prefix>:", "palette"),
 	("prefix>page_up", "scroll_page_up"),
 	("prefix>]", "paste"),
+	// Not tmux's own: the tmux-fingers plugin's.
+	("prefix>shift+f", "show_hints"),
 ];

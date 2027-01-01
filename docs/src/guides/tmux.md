@@ -13,7 +13,7 @@ does not reach Tern through tmux.
 | The status line | Tern draws the tmux session's windows as its own status line, in the pane headers' look; a click switches windows. Turn it off with Settings › Appearance › Panes › **tmux status line** (`tmux_status`, on by default). |
 | The pane's directory | tmux keeps the OSC 7 its shells write to itself, so Tern asks tmux instead: a pane running tmux works in the directory of the tmux pane its client shows (`pane_current_path`), not where tmux was started. |
 | TSP programs in tmux panes | Programs speaking TSP in a tmux pane are drawn by Tern over the tmux client's grid, the same as outside tmux. Keys still go to tmux; a click or scroll over such a program goes to it. Programs detect this through the `@tern-tsp` session option (see [Handshake](../protocol/handshake.md#inside-tmux)). |
-| tmux's keys for Tern's own panes | Settings › Keyboard › Preset › **Shortcuts** › tmux (`"keymap": "tmux"`) binds tmux's prefix table to Tern's splits, tabs and layouts. **Prefix** (`keymap_prefix`, default `ctrl+b`) sets the prefix key; pressing it twice sends it to the program, so a tmux in a pane still gets it. |
+| tmux's keys for Tern's own panes | Settings › Keyboard › Preset › **Shortcuts** › tmux (`"keymap": "tmux"`) binds tmux's prefix table to Tern's splits, tabs and layouts. **Prefix** (`keymap_prefix`, default `ctrl+b`) sets the prefix key; pressing it twice sends it to the program, so a tmux in a pane still gets it. Prefix, then F shows [hints](../reference/actions.md#commands), as the tmux-fingers plugin does. |
 
 To watch a session, Tern's daemon attaches a control-mode client of its own
 (`tmux -C attach-session -f ignore-size`) through the same tmux executable,

@@ -1115,11 +1115,11 @@ pub(super) fn select_with<T: Clone + PartialEq + 'static>(
 }
 
 /// A color setting's getter and setter.
-type ColorField = (Get<Settings, Option<String>>, Set<Settings, Option<String>>);
+pub(super) type ColorField = (Get<Settings, Option<String>>, Set<Settings, Option<String>>);
 
 /// A cell kind's text and background colors, each a `#rrggbb` field with
 /// its swatch; empty keeps the theme's.
-fn colors(
+pub(super) fn colors(
 	doc: &mut Document,
 	prefs: kit::Prefs,
 	model: &TernPrefsModel,
@@ -1232,7 +1232,7 @@ fn color_label(label: &str, part: &str) -> String {
 }
 
 /// A `#rrggbb` field with its swatch under `parent`.
-fn color(
+pub(super) fn color(
 	doc: &mut Document,
 	prefs: kit::Prefs,
 	model: &TernPrefsModel,

@@ -31,9 +31,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
-	LENSES_ENV, LENSES_OFF_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape,
-	RightClick, Scrollbar, SplitDir, TabDir, TerminalBidi, acp_var, localized_prompt_style_label,
-	pane_vars, prompt_segment_names, prompt_style_label, start_folder_in,
+	HintPosition, HintSettings, LENSES_ENV, LENSES_OFF_ENV, MiddlePaste, NewBlocks, PasteSettings,
+	Permission, PointerShape, RightClick, Scrollbar, SplitDir, TabDir, TerminalBidi, acp_var,
+	localized_prompt_style_label, pane_vars, prompt_segment_names, prompt_style_label,
+	start_folder_in,
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
@@ -661,6 +662,9 @@ pub struct Settings {
 	/// ([`stencil_term::NotificationFilter`]): a notification any rule
 	/// matches is dropped; `all` drops every one.
 	pub notification_filters:    Vec<String>,
+	/// The labels **Show hints** puts on a terminal's text.
+	#[section]
+	pub hints:                   HintSettings,
 	/// What happens to pasted text.
 	#[section]
 	pub paste:                   PasteSettings,

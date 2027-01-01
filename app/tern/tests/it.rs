@@ -91,6 +91,7 @@ mod surface_wait;
 mod tab_alerts;
 mod tab_faces;
 mod term_bidi;
+mod term_hints;
 mod term_links;
 #[cfg(unix)]
 mod terminal_glimpse;

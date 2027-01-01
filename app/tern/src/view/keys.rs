@@ -1099,6 +1099,7 @@ const fn moves_stage(action: &Action) -> bool {
 					| Command::SizePane(_)
 					| Command::Zoom
 					| Command::BroadcastInput
+					| Command::ShowHints
 					| Command::MovePane(_)
 					| Command::NextLayout
 					| Command::Layout(_)
@@ -1602,6 +1603,7 @@ pub(super) fn refresh_editor_keys(app: &mut Tern) {
 /// and the press listener ending a modifier tap.
 pub fn install(app: &mut Tern) {
 	apply(app);
+	super::termlinks::hints::install(&mut app.ui);
 	let body = app.ui.body();
 	app.ui.on(body, EventKind::KeyDown, keydown_event);
 	app.ui.on(body, EventKind::KeyUp, keyup_event);
@@ -2406,6 +2408,22 @@ mod tests {
 		let nowhere = |_: &Action| false;
 		let swallowed = next(&map, &seq, 0.0, &percent, nowhere);
 		assert_eq!(swallowed, Some((Resolved::Sequence(None), Sequence::default())));
+	}
+
+	#[test]
+	fn the_prefix_then_shift_f_shows_hints_also_behind_a_plain_key() {
+		for (spelled, prefix) in [("ctrl+b", press(Key::Char('b'), true)), ("`", letter('`', NONE))] {
+			let settings = crate::settings::Settings {
+				keymap: crate::settings::KeymapPreset::Tmux,
+				keymap_prefix: spelled.into(),
+				..Default::default()
+			};
+			let map = Keymap::new(&settings, &PluginKeys::default()).0;
+			let (_, seq) = first(&map, &prefix, |_| true);
+			let f = letter('f', mods(true, false, false, false));
+			let (ran, _) = next(&map, &seq, 0.0, &f, |_| true).expect("under way");
+			assert_eq!(ran, Resolved::Sequence(Some(Action::Run(Command::ShowHints))), "{spelled}");
+		}
 	}
 
 	/// tmux's `send-prefix`: the prefix pressed again goes to the program as

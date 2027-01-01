@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Show hints**: label the links, paths, hashes and IP addresses in a terminal, then type a label to copy or open one; press the prefix, then F, with tmux shortcuts, or bind a key in Settings › Keyboard. Label position and colors are in Settings › Terminal › Hints
+
 ### Fixed
 
 #### Windows
