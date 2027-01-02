@@ -35,7 +35,7 @@ use windows_sys::Win32::{
 			CancelIoEx, CreateIoCompletionPort, GetOverlappedResult, GetQueuedCompletionStatus,
 			OVERLAPPED, PostQueuedCompletionStatus,
 		},
-		Threading::INFINITE,
+		Threading::{CreateEventW, INFINITE},
 	},
 };
 
@@ -48,9 +48,16 @@ use super::{
 const WAKE: usize = 0;
 /// The tree's root watch's completion key.
 const ROOT: usize = 1;
-/// What trees listen for: names of files and folders, attributes.
-const TREE_FILTER: u32 =
-	FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES;
+/// What trees listen for: names of files and folders, attributes, and files
+/// written, by their size: a file truncated and written again counts even when
+/// it ends up as long as before, one overwritten in place at the same length
+/// does not. `FILE_NOTIFY_CHANGE_LAST_WRITE` would see that too, but also names
+/// a folder whose entries changed, even as late as when it is next listed: who
+/// lists what an event names would never stop.
+const TREE_FILTER: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
+	| FILE_NOTIFY_CHANGE_DIR_NAME
+	| FILE_NOTIFY_CHANGE_ATTRIBUTES
+	| FILE_NOTIFY_CHANGE_SIZE;
 /// What file watches' folders listen for: names and content.
 const FILES_FILTER: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
 	| FILE_NOTIFY_CHANGE_LAST_WRITE
@@ -143,6 +150,9 @@ fn next(port: HANDLE, millis: u32) -> Result<Option<Completion>, ()> {
 struct Watch {
 	/// The directory.
 	handle:     HANDLE,
+	/// Signaled when the read ends. Windows need not signal a handle bound to
+	/// a completion port, so waiting on `handle` instead can last forever.
+	event:      HANDLE,
 	/// The read's overlapped structure (stable address).
 	overlapped: Box<OVERLAPPED>,
 	/// The read's buffer (`DWORD`-aligned, stable address).
@@ -189,6 +199,8 @@ impl Watch {
 		}
 		let mut watch = Self {
 			handle,
+			// SAFETY: a new unnamed manual-reset event; starting a read resets it.
+			event: unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) },
 			// SAFETY: plain data.
 			overlapped: Box::new(unsafe { mem::zeroed() }),
 			buffer: vec![0u32; words].into_boxed_slice(),
@@ -196,6 +208,9 @@ impl Watch {
 			subtree,
 			filter,
 		};
+		if watch.event.is_null() {
+			return Err(io::Error::last_os_error());
+		}
 		// SAFETY: binds our handle to a live port.
 		if unsafe { CreateIoCompletionPort(handle, port, key, 0) }.is_null() {
 			return Err(io::Error::last_os_error());
@@ -207,7 +222,7 @@ impl Watch {
 	/// Starts the next read.
 	fn arm(&mut self) -> io::Result<()> {
 		// SAFETY: plain data.
-		*self.overlapped = unsafe { mem::zeroed() };
+		*self.overlapped = OVERLAPPED { hEvent: self.event, ..unsafe { mem::zeroed() } };
 		let bytes = u32::try_from(mem::size_of_val(&*self.buffer)).unwrap_or(u32::MAX);
 		// SAFETY: the buffer and overlapped structure live until the read
 		// completes (dropping the watch waits for a `pending` one).
@@ -272,8 +287,8 @@ impl Drop for Watch {
 		if self.pending {
 			self.cancel();
 			let mut bytes = 0;
-			// SAFETY: our own handle and its only read; returns at once when
-			// that has already completed.
+			// SAFETY: our own handle and its only read, which signals our event;
+			// returns at once when that has already completed.
 			unsafe {
 				GetOverlappedResult(self.handle, &raw const *self.overlapped, &raw mut bytes, 1)
 			};
@@ -284,8 +299,14 @@ impl Drop for Watch {
 				mem::forget((mem::take(&mut self.overlapped), mem::take(&mut self.buffer)));
 			}
 		}
-		// SAFETY: our own handle, closed once.
-		unsafe { CloseHandle(self.handle) };
+		// SAFETY: our own handles, closed once; a read still pending keeps the
+		// event itself alive.
+		unsafe {
+			CloseHandle(self.handle);
+			if !self.event.is_null() {
+				CloseHandle(self.event);
+			}
+		}
 	}
 }
 
@@ -631,6 +652,22 @@ mod tests {
 		drop(Watch::open(dir.path(), port.0, ROOT, true, TREE_FILTER, TREE_WORDS).unwrap());
 		let completion = next(port.0, 10_000).unwrap().unwrap();
 		assert_eq!((completion.key, completion.error), (ROOT, ERROR_OPERATION_ABORTED));
+	}
+
+	/// The Files pane lists each folder an event names, which must not raise
+	/// the next one.
+	#[test]
+	fn listing_a_folder_that_just_changed_reports_nothing() {
+		let dir = tempfile::tempdir().unwrap();
+		let sub = dir.path().join("sub");
+		fs::create_dir(&sub).unwrap();
+		fs::write(sub.join("new.txt"), "x").unwrap();
+		let port = Port::new().unwrap();
+		let _watch = Watch::open(dir.path(), port.0, ROOT, true, TREE_FILTER, TREE_WORDS).unwrap();
+		// What the setup still raises.
+		while next(port.0, 300).unwrap().is_some() {}
+		assert_eq!(fs::read_dir(&sub).unwrap().count(), 1);
+		assert!(next(port.0, 1000).unwrap().is_none());
 	}
 
 	/// The exit must not wait for a second completion of that read.
